@@ -265,6 +265,7 @@ class Config:
             },
             'ui': {
                 'language': 'system',  # 界面语言：system=跟随系统 / zh=中文 / en=英文（仅界面文案，不影响翻译功能）
+                'first_run_done': False,  # 首次运行语言选择是否已完成（True 后不再弹选择窗）
             },
             'theme': {
                 'popup_style': 'dark',  # 主题名称：dark/light/ocean_blue/forest_green/royal_purple/warm_orange/rose_pink/mint_light/custom
@@ -274,6 +275,7 @@ class Config:
             },
             'font': {
                 'size': 15,  # 字体大小
+                'line_height': 1.4,  # 原文/译文框行距倍数（1.0=默认密排，1.4=舒适档）
             },
             'hotkey': {
                 'translator_window': 'Ctrl+O',  # 唤醒翻译窗口的快捷键

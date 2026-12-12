@@ -10,6 +10,10 @@ except ImportError:
     from src.utils.i18n import t, get_i18n_manager
 
 import uuid
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 from typing import Optional
 
 from PyQt6.QtCore import Qt, QPoint, QRect, QPointF, QTime, QDateTime
@@ -218,6 +222,11 @@ class ReminderWindow(QWidget):
         self._load_items_from_config()
         self._render_list()
         self._reset_editor()
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
 
         get_theme_manager().theme_changed.connect(self._on_theme_changed)
         # 语言切换：复用整体重建机制，所有文案即时刷新（窗口尺寸不变）
@@ -234,15 +243,11 @@ class ReminderWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
-        shadow = QGraphicsDropShadowEffect(self._content_frame)
-        shadow.setBlurRadius(15)
-        shadow.setColor(QColor(*theme['shadow_color']))
-        shadow.setOffset(0, 2)
-        self._content_frame.setGraphicsEffect(shadow)
+        _T.apply_shadow(self._content_frame, theme, 'mid')
         self._outer.addWidget(self._content_frame)
 
         content = QVBoxLayout(self._content_frame)
@@ -256,7 +261,7 @@ class ReminderWindow(QWidget):
         title_layout.setContentsMargins(6, 0, 2, 0)
 
         title = QLabel(t('提醒设置'))
-        title.setStyleSheet(f"QLabel {{ color: {theme['text_muted']}; font-size: 12px; }}")
+        title.setStyleSheet(f"QLabel {{ color: {theme['text_muted']}; font-size: {_T.TYPE_CAPTION}px; }}")
         title_layout.addWidget(title)
         title_layout.addStretch()
 
@@ -266,7 +271,7 @@ class ReminderWindow(QWidget):
         self._close_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent; color: {theme['text_muted']};
-                border: none; border-radius: 11px; font-size: 14px; font-weight: bold;
+                border: none; border-radius: {_T.pill(22)}px; font-size: {_T.TYPE_TITLE}px; font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {theme['close_hover']}; color: #ffffff; }}
         """)
@@ -282,6 +287,11 @@ class ReminderWindow(QWidget):
 
         # 提醒列表（滚动）
         self._list_scroll = QScrollArea()
+        try:
+            from .scroll_fade import attach_scroll_fade
+        except ImportError:
+            from src.ui.scroll_fade import attach_scroll_fade
+        attach_scroll_fade(self._list_scroll)
         self._list_scroll.setWidgetResizable(True)
         self._list_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._list_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
@@ -301,8 +311,8 @@ class ReminderWindow(QWidget):
         self._add_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent; color: {theme['accent_color']};
-                border: 1px dashed {theme['accent_color']}; border-radius: 6px;
-                padding: 6px 20px; font-size: 13px;
+                border: 1px dashed {theme['accent_color']}; border-radius: {_T.R_CTRL}px;
+                padding: 6px 20px; font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{ background-color: {theme['list_item_hover']}; }}
         """)
@@ -322,7 +332,7 @@ class ReminderWindow(QWidget):
         self._editor_frame = QFrame()
         self._editor_frame.setStyleSheet(f"""
             QFrame {{ background-color: {theme['bg_secondary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; }}
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; }}
         """)
         editor = QVBoxLayout(self._editor_frame)
         editor.setContentsMargins(12, 10, 12, 10)
@@ -477,7 +487,7 @@ class ReminderWindow(QWidget):
         if not self._items:
             empty = QLabel(t('暂无提醒，点击上方「添加提醒」新建'))
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(f"QLabel {{ color: {theme['text_muted']}; font-size: 12px; padding: 20px; }}")
+            empty.setStyleSheet(f"QLabel {{ color: {theme['text_muted']}; font-size: {_T.TYPE_CAPTION}px; padding: 20px; }}")
             self._list_layout.addWidget(empty)
         else:
             for item in self._items:
@@ -489,7 +499,7 @@ class ReminderWindow(QWidget):
         row = QFrame()
         row.setStyleSheet(f"""
             QFrame {{ background-color: {theme['bg_secondary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; }}
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; }}
         """)
         h = QHBoxLayout(row)
         h.setContentsMargins(10, 6, 10, 6)
@@ -505,7 +515,7 @@ class ReminderWindow(QWidget):
 
         summary = QLabel(self._summarize(item))
         summary.setWordWrap(True)
-        summary.setStyleSheet(f"QLabel {{ color: {theme['text_primary']}; font-size: 13px; }}")
+        summary.setStyleSheet(f"QLabel {{ color: {theme['text_primary']}; font-size: {_T.TYPE_BODY}px; }}")
         h.addWidget(summary, 1)
 
         edit_btn = QPushButton(t('编辑'))
@@ -799,7 +809,7 @@ class ReminderWindow(QWidget):
     def _make_label(text: str, theme: dict, width: int = 64) -> QLabel:
         lbl = QLabel(text)
         lbl.setFixedWidth(width)
-        lbl.setStyleSheet(f"QLabel {{ color: {theme['text_secondary']}; font-size: 13px; }}")
+        lbl.setStyleSheet(f"QLabel {{ color: {theme['text_secondary']}; font-size: {_T.TYPE_BODY}px; }}")
         return lbl
 
     @staticmethod
@@ -830,11 +840,11 @@ class ReminderWindow(QWidget):
             QSpinBox {{
                 background-color: {theme['input_bg']};
                 border: 1px solid {theme['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 padding: 4px 8px;
                 padding-right: 26px;
                 color: {theme['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QSpinBox:focus {{ border-color: {theme['accent_color']}; }}
             QSpinBox::up-button {{
@@ -868,19 +878,20 @@ class ReminderWindow(QWidget):
                 background-color: {theme['input_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['input_border']};
-                border-radius: 6px;
-                padding: 6px 10px;
-                font-size: 13px;
+                border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QComboBox:hover {{ border-color: {theme['accent_color']}; }}
+            QComboBox:focus {{ outline: none; border-color: {theme['accent_color']}; }}
             QComboBox::drop-down {{ border: none; width: 20px; }}
             QComboBox QAbstractItemView {{
                 background-color: {theme['bg_color']};
                 color: {theme['text_primary']};
                 selection-background-color: {theme['accent_color']};
-                selection-color: #ffffff;
+                selection-color: {_T.contrast_text_on(theme['accent_color'])};
                 border: 1px solid {theme['border_color']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 outline: none;
             }}
             QComboBox QAbstractItemView::item {{ border: none; padding: 2px; }}
@@ -890,7 +901,7 @@ class ReminderWindow(QWidget):
             }}
             QComboBox QAbstractItemView::item:selected {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
             }}
         """
 
@@ -900,8 +911,8 @@ class ReminderWindow(QWidget):
             QLineEdit {{
                 background-color: {theme['input_bg']};
                 border: 1px solid {theme['input_border']};
-                border-radius: 5px; padding: 6px 8px;
-                color: {theme['text_primary']}; font-size: 13px;
+                border-radius: {_T.R_CTRL}px; padding: 6px 8px;
+                color: {theme['text_primary']}; font-size: {_T.TYPE_BODY}px;
             }}
             QLineEdit:focus {{ border-color: {theme['accent_color']}; }}
         """
@@ -912,8 +923,8 @@ class ReminderWindow(QWidget):
             QDateTimeEdit, QTimeEdit {{
                 background-color: {theme['input_bg']};
                 border: 1px solid {theme['input_border']};
-                border-radius: 6px; padding: 4px 8px;
-                color: {theme['text_primary']}; font-size: 13px;
+                border-radius: {_T.R_CTRL}px; padding: 4px 8px;
+                color: {theme['text_primary']}; font-size: {_T.TYPE_BODY}px;
             }}
             QDateTimeEdit:focus, QTimeEdit:focus {{ border-color: {theme['accent_color']}; }}
             QDateTimeEdit::drop-down {{
@@ -940,8 +951,8 @@ class ReminderWindow(QWidget):
         return f"""
             QPushButton {{
                 background-color: {theme['accent_color']}; color: #ffffff;
-                border: none; border-radius: 5px; padding: 7px 20px;
-                font-size: 13px; font-weight: bold;
+                border: none; border-radius: {_T.R_CTRL}px; padding: 8px 20px;
+                font-size: {_T.TYPE_BODY}px; font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {theme['accent_hover']}; }}
         """
@@ -951,8 +962,8 @@ class ReminderWindow(QWidget):
         return f"""
             QPushButton {{
                 background-color: transparent; color: {theme['text_secondary']};
-                border: 1px solid {theme['border_color']}; border-radius: 5px;
-                padding: 6px 14px; font-size: 12px;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px; font-size: {_T.TYPE_CAPTION}px;
             }}
             QPushButton:hover {{ color: {theme['text_primary']}; border-color: {theme['text_secondary']}; }}
         """
@@ -962,8 +973,8 @@ class ReminderWindow(QWidget):
         return f"""
             QPushButton {{
                 background-color: transparent; color: {theme['text_muted']};
-                border: 1px solid {theme['border_color']}; border-radius: 5px;
-                padding: 6px 12px; font-size: 12px;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px; font-size: {_T.TYPE_CAPTION}px;
             }}
             QPushButton:hover {{ color: {theme['close_hover']}; border-color: {theme['close_hover']}; }}
         """

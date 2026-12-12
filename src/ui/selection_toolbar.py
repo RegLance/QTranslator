@@ -13,6 +13,10 @@ except ImportError:
     from src.utils.i18n import t
 
 import math
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 import os
 import sys
 from typing import List, Optional, Tuple
@@ -131,13 +135,13 @@ class SelectionToolbar(QWidget):
             #toolbarBar {{
                 background-color: {bg};
                 border: 1px solid {border};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
             }}
         """)
         self._btn_style = f"""
             QPushButton {{
                 background: transparent; color: {text1}; border: none;
-                border-radius: 5px; padding: 3px 9px; font-size: 13px;
+                border-radius: {_T.R_CTRL}px; padding: 4px 8px; font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{ background-color: {accent}; color: #ffffff; }}
             QPushButton:pressed {{ background-color: {accent_hover}; color: #ffffff; }}

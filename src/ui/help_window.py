@@ -5,6 +5,10 @@ except ImportError:
     from src.utils.i18n import t
 
 from typing import Optional
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QGraphicsDropShadowEffect, QScrollArea,
@@ -75,6 +79,11 @@ class HelpWindow(QWidget):
 
         self._setup_ui()
         self._applied_theme_signature = self._get_theme_signature()
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
 
         # 连接主题变更信号
         try:
@@ -105,18 +114,14 @@ class HelpWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
         main_layout.addWidget(self._content_frame)
 
-        # 阴影效果
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(20)
-        shadow.setColor(QColor(*theme['shadow_color']))
-        shadow.setOffset(0, 4)
-        self._content_frame.setGraphicsEffect(shadow)
+        # 阴影效果（统一 elevation 代币）
+        _T.apply_shadow(self._content_frame, theme, 'high')
 
         # 内容内部布局
         content_layout = QVBoxLayout(self._content_frame)
@@ -136,7 +141,7 @@ class HelpWindow(QWidget):
         self._title_label.setStyleSheet(f"""
             #helpTitleLabel {{
                 color: {theme['text_primary']};
-                font-size: 18px;
+                font-size: {_T.TYPE_SUBHEAD}px;
                 font-weight: bold;
                 background: transparent;
             }}
@@ -152,8 +157,8 @@ class HelpWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -176,7 +181,7 @@ class HelpWindow(QWidget):
         self._version_frame.setStyleSheet(f"""
             QFrame#versionFrame {{
                 background-color: {theme['button_bg']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
             }}
         """)
         version_layout = QVBoxLayout(self._version_frame)
@@ -189,7 +194,7 @@ class HelpWindow(QWidget):
         self._version_label.setStyleSheet(f"""
             #helpVersionLabel {{
                 color: {theme['text_primary']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 background: transparent;
             }}
@@ -202,6 +207,11 @@ class HelpWindow(QWidget):
         self._scroll_area = QScrollArea()
         self._scroll_area.setWidgetResizable(True)
         self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        try:
+            from .scroll_fade import attach_scroll_fade
+        except ImportError:
+            from src.ui.scroll_fade import attach_scroll_fade
+        attach_scroll_fade(self._scroll_area)
         self._scroll_area.setStyleSheet(f"""
             QScrollArea {{
                 border: none;
@@ -240,8 +250,8 @@ class HelpWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 6px;
-                font-size: 14px;
+                border-radius: {_T.R_CTRL}px;
+                font-size: {_T.TYPE_TITLE}px;
             }}
             QPushButton#contactBtn:hover {{
                 background-color: {theme['button_bg']};
@@ -265,8 +275,8 @@ class HelpWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: none;
-                border-radius: 6px;
-                font-size: 14px;
+                border-radius: {_T.R_CTRL}px;
+                font-size: {_T.TYPE_TITLE}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -323,9 +333,9 @@ class HelpWindow(QWidget):
         label.setStyleSheet(f"""
             #helpSectionTitle {{
                 color: {theme['text_primary']};
-                font-size: 15px;
+                font-size: {_T.TYPE_HEAD}px;
                 font-weight: bold;
-                padding: 5px 0;
+                padding: 4px 0;
             }}
         """)
         layout.addWidget(label)
@@ -388,7 +398,7 @@ class HelpWindow(QWidget):
         label.setStyleSheet(f"""
             #helpSectionText {{
                 color: {theme['text_secondary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
         """)
         label.setWordWrap(True)
@@ -538,7 +548,7 @@ class HelpWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
@@ -547,7 +557,7 @@ class HelpWindow(QWidget):
         self._title_label.setStyleSheet(f"""
             #helpTitleLabel {{
                 color: {theme['text_primary']};
-                font-size: 18px;
+                font-size: {_T.TYPE_SUBHEAD}px;
                 font-weight: bold;
                 background: transparent;
             }}
@@ -559,8 +569,8 @@ class HelpWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -574,13 +584,13 @@ class HelpWindow(QWidget):
         self._version_frame.setStyleSheet(f"""
             QFrame#versionFrame {{
                 background-color: {theme['button_bg']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
             }}
         """)
         self._version_label.setStyleSheet(f"""
             #helpVersionLabel {{
                 color: {theme['text_primary']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 background: transparent;
             }}
@@ -601,8 +611,8 @@ class HelpWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: none;
-                border-radius: 6px;
-                font-size: 14px;
+                border-radius: {_T.R_CTRL}px;
+                font-size: {_T.TYPE_TITLE}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -615,8 +625,8 @@ class HelpWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 6px;
-                font-size: 14px;
+                border-radius: {_T.R_CTRL}px;
+                font-size: {_T.TYPE_TITLE}px;
             }}
             QPushButton#contactBtn:hover {{
                 background-color: {theme['button_bg']};
@@ -641,16 +651,16 @@ class HelpWindow(QWidget):
                         widget.setStyleSheet(f"""
                             #helpSectionTitle {{
                                 color: {theme['text_primary']};
-                                font-size: 15px;
+                                font-size: {_T.TYPE_HEAD}px;
                                 font-weight: bold;
-                                padding: 5px 0;
+                                padding: 4px 0;
                             }}
                         """)
                     else:
                         widget.setStyleSheet(f"""
                             #helpSectionText {{
                                 color: {theme['text_secondary']};
-                                font-size: 13px;
+                                font-size: {_T.TYPE_BODY}px;
                             }}
                         """)
 

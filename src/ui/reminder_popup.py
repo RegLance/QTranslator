@@ -10,6 +10,10 @@ except ImportError:
     from src.utils.i18n import t
 
 from PyQt6.QtCore import Qt, QTimer, QElapsedTimer
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
@@ -76,15 +80,11 @@ class ReminderPopup(QWidget):
         self._frame.setStyleSheet(f"""
             QFrame#reminderFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(20)
-        shadow.setColor(QColor(*theme['shadow_color']))
-        shadow.setOffset(0, 4)
-        self._frame.setGraphicsEffect(shadow)
+        _T.apply_shadow(self._frame, theme, 'high')
         layout.addWidget(self._frame)
 
         frame_layout = QVBoxLayout(self._frame)
@@ -97,7 +97,7 @@ class ReminderPopup(QWidget):
         title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['accent_color']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
         """)
@@ -109,7 +109,7 @@ class ReminderPopup(QWidget):
         self._message_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_primary']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 line-height: 1.5;
             }}
         """)
@@ -126,9 +126,9 @@ class ReminderPopup(QWidget):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: none;
-                border-radius: 5px;
+                border-radius: {_T.R_CTRL}px;
                 padding: 6px 18px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {theme['accent_hover']}; }}
@@ -142,27 +142,27 @@ class ReminderPopup(QWidget):
         self._progress_track.setObjectName("reminderProgressTrack")
         self._progress_track.setFixedHeight(3)
         self._progress_track.setStyleSheet(
-            f"#reminderProgressTrack {{ background-color: {theme['border_color']}; border-radius: 1px; }}")
+            f"#reminderProgressTrack {{ background-color: {theme['border_color']}; border-radius: {_T.R_IND}px; }}")
         frame_layout.addWidget(self._progress_track)
         self._progress_bar = QFrame(self._progress_track)
         self._progress_bar.setObjectName("reminderProgressBar")
         self._progress_bar.setStyleSheet(
-            f"#reminderProgressBar {{ background-color: {theme['accent_color']}; border-radius: 1px; }}")
+            f"#reminderProgressBar {{ background-color: {theme['accent_color']}; border-radius: {_T.R_IND}px; }}")
 
     def _apply_theme(self):
         theme = get_theme()
         self._frame.setStyleSheet(f"""
             QFrame#reminderFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
         if hasattr(self, '_progress_track'):
             self._progress_track.setStyleSheet(
-                f"#reminderProgressTrack {{ background-color: {theme['border_color']}; border-radius: 1px; }}")
+                f"#reminderProgressTrack {{ background-color: {theme['border_color']}; border-radius: {_T.R_IND}px; }}")
             self._progress_bar.setStyleSheet(
-                f"#reminderProgressBar {{ background-color: {theme['accent_color']}; border-radius: 1px; }}")
+                f"#reminderProgressBar {{ background-color: {theme['accent_color']}; border-radius: {_T.R_IND}px; }}")
 
     # ------------------------------------------------------------------
     # 入场 / 退场 / 倒计时

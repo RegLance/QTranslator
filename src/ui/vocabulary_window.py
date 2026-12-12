@@ -1,6 +1,10 @@
 """单词收藏窗口：列表 + 详情（浏览、删除、导出）。"""
 from __future__ import annotations
 try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
+try:
     from ..utils.i18n import t
 except ImportError:
     from src.utils.i18n import t
@@ -152,6 +156,11 @@ class VocabularyWindow(QWidget):
         self._big_bang_worker: Optional[BigBangWorker] = None
         self._current_item: Optional[VocabularyItem] = None
         self._setup_ui()
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
 
         try:
             from ..utils.theme import get_theme_manager
@@ -259,7 +268,7 @@ class VocabularyWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#vocContentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
@@ -273,7 +282,7 @@ class VocabularyWindow(QWidget):
         self._title_label = QLabel(t('单词收藏'))
         self._title_label.setObjectName("vocTitleLabel")
         self._title_label.setStyleSheet(
-            f"#vocTitleLabel {{ color: {theme['text_primary']}; font-size: 15px; font-weight: bold; }}"
+            f"#vocTitleLabel {{ color: {theme['text_primary']}; font-size: {_T.TYPE_HEAD}px; font-weight: bold; }}"
         )
         self._close_btn = QPushButton("×")
         self._close_btn.setFixedSize(22, 22)
@@ -282,7 +291,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPushButton {{
                 background: transparent; color: {theme['text_muted']};
-                border: none; border-radius: 11px; font-size: 14px; font-weight: bold;
+                border: none; border-radius: {_T.pill(22)}px; font-size: {_T.TYPE_TITLE}px; font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {theme['close_hover']}; color: #fff; }}
             QPushButton:focus {{ outline: none; }}
@@ -300,15 +309,38 @@ class VocabularyWindow(QWidget):
         self._splitter.setStyleSheet(get_splitter_style(theme))
         self._list = QListWidget()
         self._list.setMinimumWidth(160)
+        # 去掉 Windows 原生样式在当前项外画的黑色焦点框（保留方向键导航）
+        try:
+            from .focus_rect import suppress_item_focus_rect
+        except ImportError:
+            from src.ui.focus_rect import suppress_item_focus_rect
+        suppress_item_focus_rect(self._list)
         self._list.setStyleSheet(
             f"""
             QListWidget {{ background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; outline: none; }}
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; outline: none; }}
             QListWidget:focus {{ outline: none; }}
+            QListWidget::item {{
+                padding: 8px;
+                border-radius: {_T.R_SMALL}px;
+                margin: 2px;
+            }}
+            QListWidget::item:selected {{
+                background-color: {theme['accent_color']};
+                color: {_T.contrast_text_on(theme['accent_color'])};
+            }}
+            QListWidget::item:hover:!selected {{
+                background-color: {theme['list_item_hover']};
+            }}
             {get_scrollbar_style(theme)}
         """
         )
         self._list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        try:
+            from .scroll_fade import attach_scroll_fade
+        except ImportError:
+            from src.ui.scroll_fade import attach_scroll_fade
+        attach_scroll_fade(self._list)
         self._list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._list.currentItemChanged.connect(self._on_selection_changed)
         self._list.itemDoubleClicked.connect(self._on_item_double_clicked)
@@ -335,7 +367,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPlainTextEdit {{
                 background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; outline: none;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; outline: none;
             }}
             QPlainTextEdit:focus {{ outline: none; }}
             {get_scrollbar_style(theme)}
@@ -349,7 +381,7 @@ class VocabularyWindow(QWidget):
             QFrame#vocTransFloatingFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """
         )
@@ -369,7 +401,7 @@ class VocabularyWindow(QWidget):
             QPushButton#vocSpeakWordBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#vocSpeakWordBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -422,8 +454,8 @@ class VocabularyWindow(QWidget):
             f"""
             QLineEdit {{
                 background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px;
-                padding: 6px 10px; outline: none;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px; outline: none;
             }}
             QLineEdit:focus {{ outline: none; }}
         """
@@ -437,7 +469,7 @@ class VocabularyWindow(QWidget):
                 f"""
                 QPushButton {{
                     background: {theme['button_bg']}; color: {theme['text_primary']};
-                    border: none; border-radius: 6px; padding: 6px 12px;
+                    border: none; border-radius: {_T.R_CTRL}px; padding: 6px 12px;
                 }}
                 QPushButton:hover {{ background: {theme['button_hover']}; }}
             QPushButton:focus {{ outline: none; }}
@@ -449,7 +481,7 @@ class VocabularyWindow(QWidget):
         row.addWidget(self._search_edit, 1)
         self._count_label = QLabel()
         self._count_label.setStyleSheet(
-            f"color: {theme['text_muted']}; font-size: 12px; padding: 0 4px;")
+            f"color: {theme['text_muted']}; font-size: {_T.TYPE_CAPTION}px; padding: 0 4px;")
         row.addWidget(self._count_label)
         row.addWidget(self._del_btn)
         row.addWidget(self._export_btn)
@@ -459,7 +491,7 @@ class VocabularyWindow(QWidget):
         self._bb_title = QLabel(t('📝 词汇短文'))
         self._bb_title.setObjectName("bbTitle")
         self._bb_title.setStyleSheet(
-            f"#bbTitle {{ color: {theme['text_primary']}; font-size: 13px; font-weight: bold; margin-top: 4px; }}"
+            f"#bbTitle {{ color: {theme['text_primary']}; font-size: {_T.TYPE_BODY}px; font-weight: bold; margin-top: 4px; }}"
         )
         self._bb_hint = QLabel(
             t('按「复习次数」从高到低取原文，最多 50 条；若总数不足 50，则用当前已有的全部条目。将这些词用逗号连接后交给当前翻译 API，生成不超过约 160 词的短文。')
@@ -467,13 +499,13 @@ class VocabularyWindow(QWidget):
         self._bb_hint.setWordWrap(True)
         self._bb_hint.setObjectName("bbHint")
         self._bb_hint.setStyleSheet(
-            f"#bbHint {{ color: {theme['text_muted']}; font-size: 11px; }}")
+            f"#bbHint {{ color: {theme['text_muted']}; font-size: {_T.TYPE_MICRO}px; }}")
 
         bb_row = QHBoxLayout()
         self._bb_genre_label = QLabel(t('体裁:'))
         self._bb_genre_label.setObjectName("bbGenreLabel")
         self._bb_genre_label.setStyleSheet(
-            f"#bbGenreLabel {{ color: {theme['text_secondary']}; font-size: 12px; background: transparent; }}"
+            f"#bbGenreLabel {{ color: {theme['text_secondary']}; font-size: {_T.TYPE_CAPTION}px; background: transparent; }}"
         )
         self._bb_article_combo = QComboBox()
         for _id, label, prompt in BIG_BANG_ARTICLE_OPTIONS:
@@ -486,7 +518,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPushButton {{
                 background: {theme['button_bg']}; color: {theme['text_primary']};
-                border: none; border-radius: 6px; padding: 6px 14px;
+                border: none; border-radius: {_T.R_CTRL}px; padding: 6px 12px;
             }}
             QPushButton:hover {{ background: {theme['button_hover']}; }}
             QPushButton:focus {{ outline: none; }}
@@ -500,7 +532,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPushButton {{
                 background: {theme['button_bg']}; color: {theme['text_primary']};
-                border: none; border-radius: 6px; padding: 6px 14px;
+                border: none; border-radius: {_T.R_CTRL}px; padding: 6px 12px;
             }}
             QPushButton:hover {{ background: {theme['button_hover']}; }}
             QPushButton:focus {{ outline: none; }}
@@ -532,7 +564,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPlainTextEdit {{
                 background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; outline: none;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; outline: none;
             }}
             QPlainTextEdit:focus {{ outline: none; }}
             {get_scrollbar_style(theme)}
@@ -546,7 +578,7 @@ class VocabularyWindow(QWidget):
             QFrame#vocBbFloatingFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """
         )
@@ -565,7 +597,7 @@ class VocabularyWindow(QWidget):
             QPushButton#vocBbSpeakBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#vocBbSpeakBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -963,18 +995,30 @@ class VocabularyWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#vocContentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
         self._title_label.setStyleSheet(
-            f"#vocTitleLabel {{ color: {theme['text_primary']}; font-size: 15px; font-weight: bold; }}"
+            f"#vocTitleLabel {{ color: {theme['text_primary']}; font-size: {_T.TYPE_HEAD}px; font-weight: bold; }}"
         )
         self._list.setStyleSheet(
             f"""
             QListWidget {{ background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; outline: none; }}
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; outline: none; }}
             QListWidget:focus {{ outline: none; }}
+            QListWidget::item {{
+                padding: 8px;
+                border-radius: {_T.R_SMALL}px;
+                margin: 2px;
+            }}
+            QListWidget::item:selected {{
+                background-color: {theme['accent_color']};
+                color: {_T.contrast_text_on(theme['accent_color'])};
+            }}
+            QListWidget::item:hover:!selected {{
+                background-color: {theme['list_item_hover']};
+            }}
             {get_scrollbar_style(theme)}
         """
         )
@@ -983,14 +1027,14 @@ class VocabularyWindow(QWidget):
             self._empty_overlay.set_theme(theme)
         if hasattr(self, '_count_label'):
             self._count_label.setStyleSheet(
-                f"color: {theme['text_muted']}; font-size: 12px; padding: 0 4px;")
+                f"color: {theme['text_muted']}; font-size: {_T.TYPE_CAPTION}px; padding: 0 4px;")
         self._tts_speak_word_prep.sync_theme_icons()
         self._speak_word_btn.setStyleSheet(
             f"""
             QPushButton#vocSpeakWordBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#vocSpeakWordBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1011,7 +1055,7 @@ class VocabularyWindow(QWidget):
             QFrame#vocTransFloatingFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """
         )
@@ -1019,7 +1063,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPlainTextEdit {{
                 background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; outline: none;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; outline: none;
             }}
             QPlainTextEdit:focus {{ outline: none; }}
             {get_scrollbar_style(theme)}
@@ -1029,8 +1073,8 @@ class VocabularyWindow(QWidget):
             f"""
             QLineEdit {{
                 background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px;
-                padding: 6px 10px; outline: none;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px; outline: none;
             }}
             QLineEdit:focus {{ outline: none; }}
         """
@@ -1040,20 +1084,20 @@ class VocabularyWindow(QWidget):
                 f"""
                 QPushButton {{
                     background: {theme['button_bg']}; color: {theme['text_primary']};
-                    border: none; border-radius: 6px; padding: 6px 12px;
+                    border: none; border-radius: {_T.R_CTRL}px; padding: 6px 12px;
                 }}
                 QPushButton:hover {{ background: {theme['button_hover']}; }}
             QPushButton:focus {{ outline: none; }}
             """
             )
         self._bb_title.setStyleSheet(
-            f"#bbTitle {{ color: {theme['text_primary']}; font-size: 13px; font-weight: bold; margin-top: 4px; }}"
+            f"#bbTitle {{ color: {theme['text_primary']}; font-size: {_T.TYPE_BODY}px; font-weight: bold; margin-top: 4px; }}"
         )
         self._bb_hint.setObjectName("bbHint")
         self._bb_hint.setStyleSheet(
-            f"#bbHint {{ color: {theme['text_muted']}; font-size: 11px; }}")
+            f"#bbHint {{ color: {theme['text_muted']}; font-size: {_T.TYPE_MICRO}px; }}")
         self._bb_genre_label.setStyleSheet(
-            f"#bbGenreLabel {{ color: {theme['text_secondary']}; font-size: 12px; background: transparent; }}"
+            f"#bbGenreLabel {{ color: {theme['text_secondary']}; font-size: {_T.TYPE_CAPTION}px; background: transparent; }}"
         )
         self._bb_article_combo.setStyleSheet(get_combobox_style(theme))
         self._bb_floating_frame.setStyleSheet(
@@ -1061,7 +1105,7 @@ class VocabularyWindow(QWidget):
             QFrame#vocBbFloatingFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """
         )
@@ -1071,7 +1115,7 @@ class VocabularyWindow(QWidget):
             QPushButton#vocBbSpeakBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#vocBbSpeakBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1091,7 +1135,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPlainTextEdit {{
                 background: {theme['input_bg']}; color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']}; border-radius: 6px; outline: none;
+                border: 1px solid {theme['border_color']}; border-radius: {_T.R_CTRL}px; outline: none;
             }}
             QPlainTextEdit:focus {{ outline: none; }}
             {get_scrollbar_style(theme)}
@@ -1101,7 +1145,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPushButton {{
                 background: {theme['button_bg']}; color: {theme['text_primary']};
-                border: none; border-radius: 6px; padding: 6px 14px;
+                border: none; border-radius: {_T.R_CTRL}px; padding: 6px 12px;
             }}
             QPushButton:hover {{ background: {theme['button_hover']}; }}
             QPushButton:focus {{ outline: none; }}
@@ -1115,7 +1159,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPushButton {{
                 background: {theme['button_bg']}; color: {theme['text_primary']};
-                border: none; border-radius: 6px; padding: 6px 14px;
+                border: none; border-radius: {_T.R_CTRL}px; padding: 6px 12px;
             }}
             QPushButton:hover {{ background: {theme['button_hover']}; }}
             QPushButton:focus {{ outline: none; }}
@@ -1129,7 +1173,7 @@ class VocabularyWindow(QWidget):
             f"""
             QPushButton {{
                 background: transparent; color: {theme['text_muted']};
-                border: none; border-radius: 11px; font-size: 14px; font-weight: bold;
+                border: none; border-radius: {_T.pill(22)}px; font-size: {_T.TYPE_TITLE}px; font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {theme['close_hover']}; color: #fff; }}
             QPushButton:focus {{ outline: none; }}

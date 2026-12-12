@@ -16,6 +16,10 @@ except ImportError:
     from src.utils.i18n import t
 
 from typing import Optional
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 
 from PyQt6.QtCore import QPoint, QTimer, Qt
 from PyQt6.QtGui import QFont, QGuiApplication
@@ -111,7 +115,7 @@ class CustomTooltip(QFrame):
             #customTooltip {{
                 background-color: {theme['bg_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             #customTooltipLabel {{
                 color: {theme['text_primary']};

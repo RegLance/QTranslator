@@ -5,6 +5,10 @@ except ImportError:
     from src.utils.i18n import t
 
 from typing import Optional, List
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 from pathlib import Path
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -87,6 +91,11 @@ class HistoryWindow(QWidget):
         self._history = get_history()
         self._setup_ui()
         self._load_history()
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
 
         # 连接主题变更信号
         try:
@@ -213,7 +222,7 @@ class HistoryWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
@@ -221,12 +230,8 @@ class HistoryWindow(QWidget):
         self._content_frame.setMouseTracking(True)
         layout.addWidget(self._content_frame)
 
-        # 添加阴影效果
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(15)
-        shadow.setColor(QColor(*theme['shadow_color']))
-        shadow.setOffset(0, 2)
-        self._content_frame.setGraphicsEffect(shadow)
+        # 添加阴影效果（统一 elevation 代币）
+        _T.apply_shadow(self._content_frame, theme, 'mid')
 
         # 内容布局
         content_layout = QVBoxLayout(self._content_frame)
@@ -256,7 +261,7 @@ class HistoryWindow(QWidget):
         self._title_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
         title_layout.addWidget(self._title_label)
@@ -269,7 +274,7 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
                 padding: 2px 8px;
             }}
             QPushButton:hover {{
@@ -286,7 +291,7 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
                 padding: 2px 8px;
             }}
             QPushButton:hover {{
@@ -306,8 +311,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 10px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#minimizeBtn:hover {{
@@ -328,8 +333,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
                 padding-bottom: 2px;
             }}
@@ -351,8 +356,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -378,10 +383,10 @@ class HistoryWindow(QWidget):
             QLineEdit {{
                 background-color: {theme['input_bg']};
                 border: 1px solid {theme['input_border']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 8px;
                 color: {theme['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QLineEdit:focus {{ border-color: {theme['accent_color']}; }}
         """)
@@ -414,9 +419,9 @@ class HistoryWindow(QWidget):
             QListWidget {{
                 background-color: {theme['bg_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 color: {theme['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 padding: 4px;
                 outline: none;
             }}
@@ -425,7 +430,7 @@ class HistoryWindow(QWidget):
             }}
             QListWidget::item {{
                 padding: 8px;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 margin: 2px;
             }}
             QListWidget::item:selected {{
@@ -461,11 +466,18 @@ class HistoryWindow(QWidget):
         self._detail_scroll = QScrollArea()
         self._detail_scroll.setWidgetResizable(True)
         self._detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # 滚动条闲时淡显隐（与翻译窗同套行为）
+        try:
+            from .scroll_fade import attach_scroll_fade
+        except ImportError:
+            from src.ui.scroll_fade import attach_scroll_fade
+        attach_scroll_fade(self._history_list)
+        attach_scroll_fade(self._detail_scroll)
         self._detail_scroll.setStyleSheet(f"""
             QScrollArea {{
                 background-color: {theme['bg_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             {get_scrollbar_style(theme)}
         """)
@@ -484,7 +496,7 @@ class HistoryWindow(QWidget):
         self._detail_title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['accent_color']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
         """)
@@ -495,7 +507,7 @@ class HistoryWindow(QWidget):
         self._original_label_title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
         detail_layout.addWidget(self._original_label_title)
@@ -505,7 +517,7 @@ class HistoryWindow(QWidget):
         self._original_detail.setStyleSheet(f"""
             QLabel {{
                 color: {theme['original_text']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 line-height: 1.5;
             }}
         """)
@@ -526,7 +538,7 @@ class HistoryWindow(QWidget):
         self._translated_label_title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
         detail_layout.addWidget(self._translated_label_title)
@@ -536,7 +548,7 @@ class HistoryWindow(QWidget):
         self._translated_detail.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_primary']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 line-height: 1.6;
             }}
         """)
@@ -557,7 +569,7 @@ class HistoryWindow(QWidget):
         self._meta_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
         """)
         detail_layout.addWidget(self._meta_label)
@@ -573,9 +585,9 @@ class HistoryWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 6px 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -595,7 +607,7 @@ class HistoryWindow(QWidget):
             QPushButton#speakOriginalBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakOriginalBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -614,9 +626,9 @@ class HistoryWindow(QWidget):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 6px 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
@@ -637,7 +649,7 @@ class HistoryWindow(QWidget):
             QPushButton#speakTranslatedBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakTranslatedBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -676,7 +688,7 @@ class HistoryWindow(QWidget):
         self._status_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
                 padding: 4px;
             }}
         """)
@@ -736,7 +748,7 @@ class HistoryWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
@@ -756,7 +768,7 @@ class HistoryWindow(QWidget):
         self._title_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
 
@@ -766,8 +778,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -783,8 +795,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 10px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#minimizeBtn:hover {{
@@ -799,8 +811,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
                 padding-bottom: 2px;
             }}
@@ -815,10 +827,10 @@ class HistoryWindow(QWidget):
             QLineEdit {{
                 background-color: {theme['input_bg']};
                 border: 1px solid {theme['input_border']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 8px;
                 color: {theme['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QLineEdit:focus {{ border-color: {theme['accent_color']}; }}
         """)
@@ -831,9 +843,9 @@ class HistoryWindow(QWidget):
             QListWidget {{
                 background-color: {theme['bg_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 color: {theme['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 padding: 4px;
                 outline: none;
             }}
@@ -842,7 +854,7 @@ class HistoryWindow(QWidget):
             }}
             QListWidget::item {{
                 padding: 8px;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 margin: 2px;
             }}
             QListWidget::item:selected {{
@@ -860,7 +872,7 @@ class HistoryWindow(QWidget):
             QScrollArea {{
                 background-color: {theme['bg_secondary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             {get_scrollbar_style(theme)}
         """)
@@ -872,7 +884,7 @@ class HistoryWindow(QWidget):
         self._detail_title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['accent_color']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
         """)
@@ -881,7 +893,7 @@ class HistoryWindow(QWidget):
         self._original_label_title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
 
@@ -889,7 +901,7 @@ class HistoryWindow(QWidget):
         self._original_detail.setStyleSheet(f"""
             QLabel {{
                 color: {theme['original_text']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 line-height: 1.5;
             }}
         """)
@@ -902,7 +914,7 @@ class HistoryWindow(QWidget):
         self._translated_label_title.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
 
@@ -910,7 +922,7 @@ class HistoryWindow(QWidget):
         self._translated_detail.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_primary']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 line-height: 1.6;
             }}
         """)
@@ -919,7 +931,7 @@ class HistoryWindow(QWidget):
         self._meta_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
         """)
 
@@ -929,9 +941,9 @@ class HistoryWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 6px 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -943,9 +955,9 @@ class HistoryWindow(QWidget):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 6px 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
@@ -959,7 +971,7 @@ class HistoryWindow(QWidget):
             QPushButton#speakOriginalBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakOriginalBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -975,7 +987,7 @@ class HistoryWindow(QWidget):
             QPushButton#speakTranslatedBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakTranslatedBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -989,7 +1001,7 @@ class HistoryWindow(QWidget):
         self._status_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
                 padding: 4px;
             }}
         """)
@@ -1000,7 +1012,7 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
                 padding: 2px 8px;
             }}
             QPushButton:hover {{
@@ -1014,7 +1026,7 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
                 padding: 2px 8px;
             }}
             QPushButton:hover {{
@@ -1292,7 +1304,7 @@ class HistoryWindow(QWidget):
         content_frame.setStyleSheet(f"""
             QFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
@@ -1313,13 +1325,15 @@ class HistoryWindow(QWidget):
         # 标题
         icon_label = QLabel("●")
         icon_label.setObjectName("confirmIconLabel")
-        icon_label.setStyleSheet("#confirmIconLabel { color: #ff9800; font-size: 20px; }")
+        icon_label.setStyleSheet(
+            "#confirmIconLabel { color: #ff9800; font-size: "
+            + str(_T.TYPE_DISPLAY) + "px; }")
         icon_label.setFixedSize(24, 24)
 
         title_label = QLabel(t('确认清空'))
         title_label.setObjectName("confirmTitleLabel")
         title_label.setStyleSheet(
-            f"#confirmTitleLabel {{ color: {theme['text_primary']}; font-size: 14px; font-weight: bold; }}")
+            f"#confirmTitleLabel {{ color: {theme['text_primary']}; font-size: {_T.TYPE_TITLE}px; font-weight: bold; }}")
 
         title_layout.addWidget(icon_label)
         title_layout.addWidget(title_label)
@@ -1333,8 +1347,8 @@ class HistoryWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 10px;
-                font-size: 14px;
+                border-radius: {_T.R_WIN}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
@@ -1351,7 +1365,7 @@ class HistoryWindow(QWidget):
         msg_label = QLabel(t('确定要清空所有翻译历史吗？\n此操作不可撤销。'))
         msg_label.setObjectName("confirmMsgLabel")
         msg_label.setStyleSheet(
-            f"#confirmMsgLabel {{ color: {theme['text_secondary']}; font-size: 13px; }}")
+            f"#confirmMsgLabel {{ color: {theme['text_secondary']}; font-size: {_T.TYPE_BODY}px; }}")
         msg_label.setWordWrap(True)
         msg_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -1366,8 +1380,8 @@ class HistoryWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: none;
-                border-radius: 4px;
-                font-size: 13px;
+                border-radius: {_T.R_SMALL}px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -1377,17 +1391,17 @@ class HistoryWindow(QWidget):
 
         ok_btn = QPushButton(t('确定'))
         ok_btn.setFixedSize(80, 32)
-        ok_btn.setStyleSheet("""
-            QPushButton {
+        ok_btn.setStyleSheet(f"""
+            QPushButton {{
                 background-color: #f44336;
                 color: #ffffff;
                 border: none;
-                border-radius: 4px;
-                font-size: 13px;
-            }
-            QPushButton:hover {
+                border-radius: {_T.R_SMALL}px;
+                font-size: {_T.TYPE_BODY}px;
+            }}
+            QPushButton:hover {{
                 background-color: #d32f2f;
-            }
+            }}
         """)
         ok_btn.clicked.connect(dialog.accept)
 

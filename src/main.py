@@ -1,6 +1,10 @@
 """QTranslator - 主入口文件"""
 from __future__ import annotations
 try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
+try:
     from .utils.i18n import t
 except ImportError:
     from src.utils.i18n import t
@@ -725,12 +729,8 @@ class SettingsDialog(QWidget):
         self._content_frame.setObjectName("contentFrame")
         layout.addWidget(self._content_frame)
 
-        # 添加阴影效果
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(15)
-        shadow.setColor(QColor(0, 0, 0, 100))
-        shadow.setOffset(0, 2)
-        self._content_frame.setGraphicsEffect(shadow)
+        # 添加阴影效果（统一 elevation 代币，颜色走主题）
+        _T.apply_shadow(self._content_frame, _T.get_theme(), 'mid')
 
         # 内容布局
         content_layout = QVBoxLayout(self._content_frame)
@@ -939,6 +939,14 @@ class SettingsDialog(QWidget):
         self._font_size_spin.setSuffix(" px")
         self._font_size_label = QLabel(t('字体大小:'))
         font_layout.addRow(self._font_size_label, self._font_size_spin)
+
+        # 行距（原文/译文框）：1.0 密排 ~ 1.8 宽松，默认 1.4 舒适档
+        self._line_height_combo = QComboBox()
+        self._line_height_combo.setMinimumHeight(32)
+        self._line_height_combo.setToolTip(t('原文/译文框的行距倍数'))
+        self._fill_line_height_combo()
+        self._line_height_label = QLabel(t('行距:'))
+        font_layout.addRow(self._line_height_label, self._line_height_combo)
 
         scroll_layout.addWidget(self._font_group)
 
@@ -1585,6 +1593,8 @@ class SettingsDialog(QWidget):
     def _apply_theme(self):
         """应用主题样式 - 使用单一合并样式表，避免逐控件 setStyleSheet 的性能开销"""
         t = self._theme
+        # 占位符颜色代币接进全局 palette（init/show/主题切换三条路径都经过这里）
+        _T.apply_placeholder_palette(t)
 
         # 计算 disabled 输入框背景色（比 input_bg 略暗，用于置灰态）
         _disabled_c = QColor(t['input_bg'])
@@ -1595,7 +1605,7 @@ class SettingsDialog(QWidget):
             /* 内容容器 */
             QFrame#contentFrame {{
                 background-color: {t['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {t['border_color']};
             }}
 
@@ -1611,7 +1621,7 @@ class SettingsDialog(QWidget):
             /* 标题文字 */
             QLabel#titleLabel {{
                 color: {t['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
 
             /* 关闭按钮 */
@@ -1619,8 +1629,8 @@ class SettingsDialog(QWidget):
                 background-color: transparent;
                 color: {t['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -1640,9 +1650,9 @@ class SettingsDialog(QWidget):
                 background-color: transparent;
                 color: {t['text_secondary']};
                 border: none;
-                border-radius: 6px;
-                padding: 0 10px;
-                font-size: 13px;
+                border-radius: {_T.R_CTRL}px;
+                padding: 0 12px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton#settingsTabBtn:hover {{
                 background-color: {t['button_hover']};
@@ -1657,7 +1667,7 @@ class SettingsDialog(QWidget):
             QFrame#settingsTabIndicator {{
                 background-color: {t['accent_color']};
                 border: none;
-                border-radius: 1px;
+                border-radius: {_T.R_IND}px;
             }}
 
             /* 滚动区域 */
@@ -1677,10 +1687,10 @@ class SettingsDialog(QWidget):
             /* 分组框 */
             QGroupBox {{
                 color: {t['group_title']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 border: 1px solid {t['border_color']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 margin-top: 12px;
                 padding-top: 8px;
                 background-color: transparent;
@@ -1688,25 +1698,25 @@ class SettingsDialog(QWidget):
             QGroupBox::title {{
                 subcontrol-origin: margin;
                 left: 10px;
-                padding: 0 5px;
+                padding: 0 4px;
             }}
 
             /* 表单标签（默认） */
             QGroupBox QLabel {{
                 color: {t['text_secondary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
 
             /* 提示标签 */
             QLabel[class="hint"] {{
                 color: {t['text_muted']};
-                font-size: 11px;
+                font-size: {_T.TYPE_MICRO}px;
             }}
 
             /* 勾选框下方提示标签（与勾选文字对齐） */
             QLabel[class="checkbox-hint"] {{
                 color: {t['text_muted']};
-                font-size: 11px;
+                font-size: {_T.TYPE_MICRO}px;
                 margin-left: 26px;
             }}
 
@@ -1714,10 +1724,10 @@ class SettingsDialog(QWidget):
             QLineEdit {{
                 background-color: {t['input_bg']};
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
-                padding: 6px 10px;
+                border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px;
                 color: {t['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QLineEdit:focus {{
                 border-color: {t['input_focus']};
@@ -1732,11 +1742,15 @@ class SettingsDialog(QWidget):
                 background-color: {t['input_bg']};
                 color: {t['text_primary']};
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
-                padding: 6px 10px;
-                font-size: 13px;
+                border-radius: {_T.R_CTRL}px;
+                padding: 6px 12px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QComboBox:hover {{
+                border-color: {t['accent_color']};
+            }}
+            QComboBox:focus {{
+                outline: none;
                 border-color: {t['accent_color']};
             }}
             QComboBox::drop-down {{
@@ -1747,9 +1761,9 @@ class SettingsDialog(QWidget):
                 background-color: {t['bg_color']};
                 color: {t['text_primary']};
                 selection-background-color: {t['accent_color']};
-                selection-color: #ffffff;
+                selection-color: {_T.contrast_text_on(t['accent_color'])};
                 border: 1px solid {t['border_color']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 outline: none;
             }}
             QComboBox QAbstractItemView::item {{
@@ -1762,18 +1776,18 @@ class SettingsDialog(QWidget):
             }}
             QComboBox QAbstractItemView::item:selected {{
                 background-color: {t['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(t['accent_color'])};
             }}
 
             /* 数字输入框 */
             QSpinBox {{
                 background-color: {t['input_bg']};
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 padding: 4px 8px;
                 padding-right: 26px;
                 color: {t['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QSpinBox:focus {{
                 border-color: {t['accent_color']};
@@ -1817,10 +1831,10 @@ class SettingsDialog(QWidget):
             QPushButton#hotkeyBtn, QPushButton#hotkeyBtn2, QPushButton#hotkeyBtn3, QPushButton#hotkeyBtn4 {{
                 background-color: {t['input_bg']};
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 padding: 4px 12px;
                 color: {t['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 text-align: left;
             }}
             QPushButton#hotkeyBtn:hover, QPushButton#hotkeyBtn2:hover, QPushButton#hotkeyBtn3:hover, QPushButton#hotkeyBtn4:hover {{
@@ -1835,9 +1849,9 @@ class SettingsDialog(QWidget):
             QLabel#hotkeyClearBtn {{
                 background-color: transparent;
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 color: {t['text_muted']};
-                font-size: 16px;
+                font-size: {_T.TYPE_HEAD}px;
                 font-weight: bold;
                 padding: 0;
             }}
@@ -1852,23 +1866,23 @@ class SettingsDialog(QWidget):
             }}
             QLabel[class="blacklistPanelTitle"] {{
                 color: {t['group_title']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QLabel#blacklistAppLabel {{
                 color: {t['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QLabel#blacklistExeLabel {{
                 color: {t['text_muted']};
-                font-size: 11px;
+                font-size: {_T.TYPE_MICRO}px;
             }}
             QPushButton#blacklistMoveOutBtn, QPushButton#blacklistMoveInBtn {{
                 background-color: transparent;
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 color: {t['text_muted']};
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 min-width: 28px;
                 max-width: 28px;
@@ -1889,10 +1903,10 @@ class SettingsDialog(QWidget):
             QPushButton#blacklistAddBtn {{
                 background-color: {t['input_bg']};
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 color: {t['text_primary']};
-                font-size: 13px;
-                padding: 4px 14px;
+                font-size: {_T.TYPE_BODY}px;
+                padding: 4px 12px;
             }}
             QPushButton#blacklistAddBtn:hover {{
                 border-color: {t['accent_color']};
@@ -1902,10 +1916,10 @@ class SettingsDialog(QWidget):
             QPushButton#chatApiTestBtn {{
                 background-color: {t['input_bg']};
                 border: 1px solid {t['input_border']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 color: {t['text_primary']};
-                font-size: 13px;
-                padding: 4px 14px;
+                font-size: {_T.TYPE_BODY}px;
+                padding: 4px 12px;
             }}
             QPushButton#chatApiTestBtn:hover {{
                 border-color: {t['accent_color']};
@@ -1918,7 +1932,7 @@ class SettingsDialog(QWidget):
             /* 复选框 */
             QCheckBox {{
                 color: {t['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 spacing: 8px;
             }}
             QCheckBox::indicator {{
@@ -1940,9 +1954,9 @@ class SettingsDialog(QWidget):
                 background-color: {t['button_bg']};
                 color: {t['text_primary']};
                 border: none;
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 padding: 0 20px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton#cancelBtn:hover {{
                 background-color: {t['button_hover']};
@@ -1953,9 +1967,9 @@ class SettingsDialog(QWidget):
                 background-color: {t['accent_color']};
                 color: #ffffff;
                 border: none;
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
                 padding: 0 20px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton#saveBtn:hover {{
@@ -2353,6 +2367,25 @@ class SettingsDialog(QWidget):
         self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
         super().leaveEvent(event)
 
+    def _fill_line_height_combo(self):
+        """按当前语言重填行距档位（保留已选值）。"""
+        try:
+            from .utils.line_height import LINE_HEIGHT_CHOICES, get_line_height
+        except ImportError:
+            from src.utils.line_height import LINE_HEIGHT_CHOICES, get_line_height
+        cur = self._line_height_combo.currentData()
+        if cur is None:
+            cur = get_line_height()
+        labels = {1.0: t('紧凑 (1.0)'), 1.2: t('偏密 (1.2)'), 1.4: t('舒适 (1.4)'),
+                  1.6: t('偏疏 (1.6)'), 1.8: t('宽松 (1.8)')}
+        self._line_height_combo.blockSignals(True)
+        self._line_height_combo.clear()
+        for v in LINE_HEIGHT_CHOICES:
+            self._line_height_combo.addItem(labels[v], v)
+        idx = self._line_height_combo.findData(cur)
+        self._line_height_combo.setCurrentIndex(idx if idx >= 0 else 2)
+        self._line_height_combo.blockSignals(False)
+
     def _load_settings(self):
         """加载设置"""
         # API 配置
@@ -2399,6 +2432,9 @@ class SettingsDialog(QWidget):
         # 字体大小
         font_size = self._config.get('font.size', 14)
         self._font_size_spin.setValue(font_size)
+
+        # 行距（原文/译文框）
+        self._fill_line_height_combo()
 
         # 快捷键
         hotkey = self._config.get('hotkey.translator_window', 'Ctrl+O') or ''
@@ -2545,6 +2581,7 @@ class SettingsDialog(QWidget):
         self._disable_wheel_event(self._trigger_mode_combo)
         self._disable_wheel_event(self._lang_detect_combo)
         self._disable_wheel_event(self._font_size_spin)
+        self._disable_wheel_event(self._line_height_combo)
         self._disable_wheel_event(self._ctx_limit_spin)
         self._disable_wheel_event(self._chat_timeout_spin)
 
@@ -2818,6 +2855,9 @@ class SettingsDialog(QWidget):
         self._bg_color_label.setText(t('背景色:'))
         self._font_group.setTitle(t('字体设置'))
         self._font_size_label.setText(t('字体大小:'))
+        self._line_height_label.setText(t('行距:'))
+        self._line_height_combo.setToolTip(t('原文/译文框的行距倍数'))
+        self._fill_line_height_combo()
         self._hotkey_group.setTitle(t('快捷键设置'))
         self._hotkey_label.setText(t('唤醒翻译窗口:'))
         self._writing_hotkey_label.setText(t('划词写作:'))
@@ -2923,7 +2963,7 @@ class SettingsDialog(QWidget):
             QPushButton {{
                 background-color: {hex_color};
                 border: 1px solid {self._theme.get('border_color', '#3d3d3d')};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
             }}
             QPushButton:hover {{
                 border-color: {self._theme.get('accent_color', '#007AFF')};
@@ -2970,16 +3010,36 @@ class SettingsDialog(QWidget):
         
         return QIcon(pixmap)
 
+    def _pick_themed_color(self, initial: str, title: str) -> QColor:
+        """取色对话框：非原生 + 白底 + 模态置顶，返回无效 QColor 表示取消。
+
+        原生 Windows 取色窗无法置顶；而非原生窗若只加 Qt 置顶标志仍会被盖：
+        owned window 跟随 owner 的 z 序，设置窗失焦降级会把取色窗一并拖出
+        置顶带。故走 exec_topmost_dialog（豁免降级 + Win32 双重置顶）。
+        背景按用户要求保持白色（标准浅 palette），不随主题变深。
+        """
+        try:
+            from .utils.window_front import exec_topmost_dialog
+        except ImportError:
+            from src.utils.window_front import exec_topmost_dialog
+        dlg = QColorDialog(QColor(initial), self)
+        dlg.setOption(QColorDialog.ColorDialogOption.DontUseNativeDialog, True)
+        dlg.setWindowTitle(title)
+        dlg.setPalette(QApplication.style().standardPalette())
+        if exec_topmost_dialog(dlg, self) == QDialog.DialogCode.Accepted:
+            return dlg.selectedColor()
+        return QColor()
+
     def _pick_accent_color(self):
         """弹出颜色对话框选择强调色"""
-        color = QColorDialog.getColor(QColor(self._custom_accent), self, t('选择强调色'))
+        color = self._pick_themed_color(self._custom_accent, t('选择强调色'))
         if color.isValid():
             self._custom_accent = color.name()
             self._update_color_btn_style(self._accent_color_btn, self._custom_accent)
 
     def _pick_bg_color(self):
         """弹出颜色对话框选择背景色"""
-        color = QColorDialog.getColor(QColor(self._custom_bg), self, t('选择背景色'))
+        color = self._pick_themed_color(self._custom_bg, t('选择背景色'))
         if color.isValid():
             self._custom_bg = color.name()
             self._update_color_btn_style(self._bg_color_btn, self._custom_bg)
@@ -3031,6 +3091,13 @@ class SettingsDialog(QWidget):
 
             # 字体大小
             self._config.set('font.size', self._font_size_spin.value())
+
+            # 行距：写配置并广播，已打开的翻译窗立即重刷
+            try:
+                from .utils.line_height import line_height_manager
+            except ImportError:
+                from src.utils.line_height import line_height_manager
+            line_height_manager().set_value(self._line_height_combo.currentData())
 
             # 快捷键
             self._config.set('hotkey.translator_window', new_hotkey)
@@ -3245,6 +3312,7 @@ class SettingsDialog(QWidget):
 
     def show_window(self):
         """显示设置窗口；如果已打开则复用并唤醒。"""
+        was_visible = self.isVisible()
         self._load_settings()
         if self._applied_theme_signature != self._get_theme_signature():
             self._theme = get_theme()
@@ -3254,6 +3322,14 @@ class SettingsDialog(QWidget):
             self._center_window()
 
         self.show()
+        # 次级窗入场（与历史/词汇/帮助等同套）；只在隐藏→显示时播，
+        # 已打开时的唤醒不重播；启动离屏预渲染走 show() 不经过这里
+        if not was_visible:
+            try:
+                from .ui.entrance import play_window_entrance
+            except ImportError:
+                from src.ui.entrance import play_window_entrance
+            play_window_entrance(self)
         # 唤醒时刻短暂置前一次
         try:
             from .utils.window_front import bring_to_front_once
@@ -4806,6 +4882,16 @@ def main():
     except ImportError:
         from src.utils.i18n import init_i18n
     init_i18n()
+
+    # 首次运行（第一次下载后第一次启动）弹小窗选界面语言；之后不再弹
+    try:
+        from .ui.first_run_language import run_first_run_language_check
+    except ImportError:
+        from src.ui.first_run_language import run_first_run_language_check
+    try:
+        run_first_run_language_check()
+    except Exception as e:
+        logger.warning(f'[FirstRun] 语言选择窗异常，跳过: {e}')
 
     splash = SplashScreen()
     splash.show_splash()

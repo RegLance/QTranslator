@@ -5,6 +5,10 @@ except ImportError:
     from src.utils.i18n import t
 
 import sys
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 import math
 import time
 import webbrowser
@@ -29,6 +33,7 @@ try:
         get_hidden_scrollbar_style,
         _luminance,
         polish_diff_highlight_colors,
+        focus_ring_color,
     )
     from ..config import get_config, APP_VERSION, VERSION_AUTHOR
     from ..utils.tts import get_tts
@@ -46,6 +51,7 @@ except ImportError:
         get_hidden_scrollbar_style,
         _luminance,
         polish_diff_highlight_colors,
+        focus_ring_color,
     )
     from src.config import get_config, APP_VERSION, VERSION_AUTHOR
     from src.utils.tts import get_tts
@@ -822,6 +828,21 @@ class TranslatorWindow(QWidget):
 
         return QIcon(pixmap)
 
+    def _create_check_icon(self, theme: dict) -> QIcon:
+        """复制成功微反馈图标（✓，success 色，与复制图标同尺寸同笔宽）。"""
+        pixmap = QPixmap(18, 18)
+        pixmap.fill(QColor(0, 0, 0, 0))
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor(theme.get('success_color', '#1a7f37')), 1.8,
+                   Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                   Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolyline(QPointF(4, 9.5), QPointF(7.5, 13), QPointF(14, 5))
+        painter.end()
+        return QIcon(pixmap)
+
     def _create_speak_icon(self, theme: dict) -> QIcon:
         """创建朗读图标（播放三角形）"""
         pixmap = QPixmap(18, 18)
@@ -968,18 +989,14 @@ class TranslatorWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
         self._content_frame.setMouseTracking(True)
         layout.addWidget(self._content_frame)
 
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(15)
-        shadow.setColor(QColor(*theme['shadow_color']))
-        shadow.setOffset(0, 2)
-        self._content_frame.setGraphicsEffect(shadow)
+        _T.apply_shadow(self._content_frame, theme, 'mid')
 
         # 内容布局
         content_layout = QVBoxLayout(self._content_frame)
@@ -1020,7 +1037,7 @@ class TranslatorWindow(QWidget):
         self._title_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
         self._title_label.setMouseTracking(True)
@@ -1037,8 +1054,8 @@ class TranslatorWindow(QWidget):
             QPushButton#updateBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
             QPushButton#updateBtn:hover {{
                 background-color: {theme['button_hover']};
@@ -1060,8 +1077,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 10px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#aiBtn:hover {{
@@ -1084,8 +1101,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#helpBtn:hover {{
@@ -1107,8 +1124,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
             QPushButton#settingsBtn:hover {{
                 background-color: {theme['button_hover']};
@@ -1129,8 +1146,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 10px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#minimizeBtn:hover {{
@@ -1152,8 +1169,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
                 padding-bottom: 2px;
             }}
@@ -1176,8 +1193,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -1200,7 +1217,7 @@ class TranslatorWindow(QWidget):
 
         # 语言选择
         self._lang_label = QLabel(t('目标语言：'))
-        self._lang_label.setStyleSheet(f"QLabel {{ color: {theme['text_secondary']}; font-size: 13px; }}")
+        self._lang_label.setStyleSheet(f"QLabel {{ color: {theme['text_secondary']}; font-size: {_T.TYPE_BODY}px; }}")
         control_layout.addWidget(self._lang_label)
 
         self._lang_combo = QComboBox()
@@ -1224,9 +1241,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -1248,9 +1265,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: 1px solid transparent;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
@@ -1282,9 +1299,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -1315,9 +1332,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -1357,6 +1374,12 @@ class TranslatorWindow(QWidget):
 
         self._input_text = ImageInputTextEdit(self._input_container)
         self._input_text.setPlaceholderText(t('输入要翻译的文本...'))
+        # 行距设置（font.line_height）：写入自动重刷 + 设置变更实时生效
+        try:
+            from ..utils.line_height import bind_line_height
+        except ImportError:
+            from src.utils.line_height import bind_line_height
+        bind_line_height(self._input_text)
         # 滚动条常显：滚动条出现/消失会改变视口宽度导致文本重排，
         # 底部截断行状态变化后滚动易残留（同设置窗口滚动区修复模式）
         self._input_text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
@@ -1383,7 +1406,7 @@ class TranslatorWindow(QWidget):
             QFrame#inputCollectFloatingFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """)
         ic_layout = QHBoxLayout(self._input_collect_frame)
@@ -1401,7 +1424,7 @@ class TranslatorWindow(QWidget):
             QPushButton#speakInputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakInputBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1431,7 +1454,7 @@ class TranslatorWindow(QWidget):
             QPushButton#collectOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#collectOutputBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1457,7 +1480,7 @@ class TranslatorWindow(QWidget):
             QPushButton#screenshotBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#screenshotBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1489,6 +1512,7 @@ class TranslatorWindow(QWidget):
         self._output_text = SelectionOutputTextEdit()
         self._output_text.setParent(self._output_container)
         self._output_text.setReadOnly(True)
+        bind_line_height(self._output_text)
         # 滚动条常显：滚动条出现/消失会改变视口宽度导致文本重排，
         # 底部截断行状态变化后滚动易残留（同设置窗口滚动区修复模式）
         self._output_text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
@@ -1524,7 +1548,7 @@ class TranslatorWindow(QWidget):
             QFrame#floatingButtonsFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """)
         self._floating_buttons_layout = QHBoxLayout(self._floating_buttons_frame)
@@ -1542,7 +1566,7 @@ class TranslatorWindow(QWidget):
             QPushButton#speakOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakOutputBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1572,7 +1596,7 @@ class TranslatorWindow(QWidget):
             QPushButton#copyOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#copyOutputBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1595,7 +1619,7 @@ class TranslatorWindow(QWidget):
             QPushButton#historyOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#historyOutputBtn:hover {{
                 background-color: rgba(0, 0, 0, 0.1);
@@ -1634,7 +1658,7 @@ class TranslatorWindow(QWidget):
         self._version_label.setStyleSheet(f"""
             QLabel#versionLabel {{
                 color: {theme['text_muted']};
-                font-size: 10px;
+                font-size: {_T.TYPE_CAPTION}px;
                 background: transparent;
             }}
         """)
@@ -2130,7 +2154,7 @@ class TranslatorWindow(QWidget):
         self._content_frame.setStyleSheet(f"""
             QFrame#contentFrame {{
                 background-color: {theme['bg_color']};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
                 border: 1px solid {theme['border_color']};
             }}
         """)
@@ -2153,7 +2177,7 @@ class TranslatorWindow(QWidget):
         self._title_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_muted']};
-                font-size: 12px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
 
@@ -2162,8 +2186,8 @@ class TranslatorWindow(QWidget):
             QPushButton#updateBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
             QPushButton#updateBtn:hover {{
                 background-color: {theme['button_hover']};
@@ -2177,8 +2201,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 10px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#aiBtn:hover {{
@@ -2193,8 +2217,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#helpBtn:hover {{
@@ -2209,8 +2233,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
             }}
             QPushButton#settingsBtn:hover {{
                 background-color: {theme['button_hover']};
@@ -2224,8 +2248,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 10px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
             }}
             QPushButton#minimizeBtn:hover {{
@@ -2239,8 +2263,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 12px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_CAPTION}px;
                 font-weight: bold;
                 padding-bottom: 2px;
             }}
@@ -2255,8 +2279,8 @@ class TranslatorWindow(QWidget):
                 background-color: transparent;
                 color: {theme['text_muted']};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 padding-bottom: 1px;
             }}
@@ -2267,7 +2291,7 @@ class TranslatorWindow(QWidget):
         """)
 
         # 更新语言标签
-        self._lang_label.setStyleSheet(f"QLabel {{ color: {theme['text_secondary']}; font-size: 13px; }}")
+        self._lang_label.setStyleSheet(f"QLabel {{ color: {theme['text_secondary']}; font-size: {_T.TYPE_BODY}px; }}")
 
         # 更新下拉框
         self._lang_combo.setStyleSheet(get_combobox_style(theme))
@@ -2278,9 +2302,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -2296,9 +2320,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: 1px solid transparent;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
@@ -2323,9 +2347,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -2349,9 +2373,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 12px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
@@ -2383,7 +2407,7 @@ class TranslatorWindow(QWidget):
             QFrame#inputCollectFloatingFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """)
 
@@ -2401,7 +2425,7 @@ class TranslatorWindow(QWidget):
             QFrame#floatingButtonsFrame {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
         """)
 
@@ -2419,7 +2443,7 @@ class TranslatorWindow(QWidget):
             QPushButton#copyOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#copyOutputBtn:hover {{
                 background-color: {hover_bg};
@@ -2435,7 +2459,7 @@ class TranslatorWindow(QWidget):
             QPushButton#speakInputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakInputBtn:hover {{
                 background-color: {hover_bg};
@@ -2451,7 +2475,7 @@ class TranslatorWindow(QWidget):
             QPushButton#speakOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#speakOutputBtn:hover {{
                 background-color: {hover_bg};
@@ -2467,7 +2491,7 @@ class TranslatorWindow(QWidget):
             QPushButton#historyOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#historyOutputBtn:hover {{
                 background-color: {hover_bg};
@@ -2481,7 +2505,7 @@ class TranslatorWindow(QWidget):
             QPushButton#collectOutputBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
             }}
             QPushButton#collectOutputBtn:hover {{
                 background-color: {hover_bg};
@@ -2500,7 +2524,7 @@ class TranslatorWindow(QWidget):
         self._version_label.setStyleSheet(f"""
             QLabel#versionLabel {{
                 color: {theme['text_muted']};
-                font-size: 10px;
+                font-size: {_T.TYPE_CAPTION}px;
                 background: transparent;
             }}
         """)
@@ -2540,6 +2564,15 @@ class TranslatorWindow(QWidget):
         if translated_text:
             clipboard.setText(translated_text)
             self._show_toast(t('译文已复制到剪贴板'))
+            # 手边微反馈：复制图标 morph 成 ✓，900ms 后复原
+            try:
+                from .icon_flash import flash_icon
+            except ImportError:
+                from src.ui.icon_flash import flash_icon
+            _th = get_theme()
+            flash_icon(self._copy_output_btn,
+                       self._create_check_icon(_th),
+                       self._create_copy_icon(_th))
 
     def _copy_output_standard(self):
         """译文框右键「复制」/Ctrl+C：有所选即按所见原样复制选区（含差异红/绿片段）；差异视图无选区时复制全文润色稿。"""
@@ -3968,15 +4001,21 @@ class TranslatorWindow(QWidget):
     # 半径取 6（用户定稿：10 弧度偏大已回退）。已知取舍：1 物理像素描边在
     # 45° 处 footprint √2 像素（两半像素），小半径下该段占弧比例大、近看
     # 略有折角感；属像素网格几何必然，不再为平滑加大半径。
-    _EDIT_BOX_RADIUS = 6
-    _EDIT_BOX_BORDER = 1
+    _EDIT_BOX_RADIUS = _T.R_CTRL
+    # 文本框内缩 2 逻辑像素：圆角盒描边整盒内缩 1 物理像素后，内边界约在
+    # 1.6 逻辑像素处，1px 内缩会让光标/字形压到描边上。
+    _EDIT_BOX_BORDER = 2
 
     def _apply_edit_box_colors(self, theme):
-        """原文/译文外框（自绘圆角盒）配色：底色/描边/焦点描边。"""
+        """原文/译文外框（自绘圆角盒）配色：底色/描边/焦点描边。
+
+        焦点描边用 focus_ring_color(theme)：固定=强调色（原来的蓝色），
+        与各处 QSS :focus 边框（含下拉框）同色，不可自定义。
+        """
         for container in (self._input_container, self._output_container):
             container.set_box_colors(theme['bg_secondary'],
                                      theme['border_color'],
-                                     theme['accent_color'])
+                                     focus_ring_color(theme))
 
     def _edit_text_qss(self, theme) -> str:
         """文本框自身：透明无边框，底色/圆角交给容器；滚动条视觉另由淡入淡出接管。"""
@@ -4112,9 +4151,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: 1px solid transparent;
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['accent_hover']};
@@ -4138,9 +4177,9 @@ class TranslatorWindow(QWidget):
                 background-color: {theme['button_bg']};
                 color: {theme['text_primary']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 4px;
+                border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};

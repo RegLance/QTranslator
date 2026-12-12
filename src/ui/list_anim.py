@@ -8,6 +8,10 @@
   鼠标事件穿透，不影响列表交互。
 """
 from PyQt6.QtCore import QObject, QSize, Qt, QEvent, QEasingCurve
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 from PyQt6.QtGui import QColor, QBrush
 from PyQt6.QtWidgets import QLabel
 
@@ -89,9 +93,9 @@ class EmptyStateOverlay(QObject):
     def _render_text(self):
         muted = self._theme.get('text_muted', '#888888')
         primary = self._theme.get('text_secondary', muted)
-        html = (f'<span style="color:{primary}; font-size:14px;">{self._title}</span>')
+        html = (f'<span style="color:{primary}; font-size: {_T.TYPE_TITLE}px;">{self._title}</span>')
         if self._hint:
-            html += (f'<br/><span style="color:{muted}; font-size:12px;">'
+            html += (f'<br/><span style="color:{muted}; font-size: {_T.TYPE_CAPTION}px;">'
                      f'{self._hint}</span>')
         self._label.setText(html)
         self._reposition()

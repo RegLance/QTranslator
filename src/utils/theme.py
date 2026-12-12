@@ -390,6 +390,15 @@ def is_dark_theme() -> bool:
     return _luminance(theme['bg_color']) < 0.5
 
 
+def focus_ring_color(theme: Dict[str, Any] = None) -> str:
+    """焦点框颜色：固定跟随强调色（原来的蓝色），不可自定义。
+
+    输入框/译文框自绘描边与各处 QSS :focus 边框（含下拉框）共用此值。
+    """
+    t = theme if theme is not None else get_theme()
+    return t['accent_color']
+
+
 # 常用样式模板
 def _with_alpha(color: str, alpha: float) -> str:
     """把主题色转成带透明度的 rgba() 字符串（alpha 0.0~1.0）。
@@ -463,13 +472,13 @@ def get_scrollbar_style(theme: Dict[str, Any], alpha: float = 1.0) -> str:
         QScrollBar:vertical {{
             background-color: {sb_bg};
             width: 8px;
-            border-radius: 4px;
+            border-radius: {R_SMALL}px;
             border: none;
             margin: 0px;
         }}
         QScrollBar::handle:vertical {{
             background-color: {sb_handle};
-            border-radius: 4px;
+            border-radius: {pill(8)}px;
             min-height: 20px;
             border: none;
         }}
@@ -488,13 +497,13 @@ def get_scrollbar_style(theme: Dict[str, Any], alpha: float = 1.0) -> str:
         QScrollBar:horizontal {{
             background-color: {sb_bg};
             height: 8px;
-            border-radius: 4px;
+            border-radius: {R_SMALL}px;
             border: none;
             margin: 0px;
         }}
         QScrollBar::handle:horizontal {{
             background-color: {sb_handle};
-            border-radius: 4px;
+            border-radius: {pill(8)}px;
             min-width: 20px;
             border: none;
         }}
@@ -523,7 +532,7 @@ def get_splitter_style(theme: Dict[str, Any]) -> str:
             background-color: {c};
             width: 6px;
             margin: 0px 2px;
-            border-radius: 3px;
+            border-radius: {pill(6)}px;
         }}
         QSplitter::handle:horizontal:hover {{
             background-color: {h};
@@ -535,7 +544,7 @@ def get_splitter_style(theme: Dict[str, Any]) -> str:
             background-color: {c};
             height: 6px;
             margin: 2px 0px;
-            border-radius: 3px;
+            border-radius: {pill(6)}px;
         }}
         QSplitter::handle:vertical:hover {{
             background-color: {h};
@@ -552,14 +561,14 @@ def get_list_style(theme: Dict[str, Any]) -> str:
         QListWidget {{
             background-color: {theme['list_item_bg']};
             border: 1px solid {theme['border_color']};
-            border-radius: 4px;
+            border-radius: {R_SMALL}px;
             color: {theme['text_primary']};
-            font-size: 13px;
+            font-size: {TYPE_BODY}px;
             padding: 4px;
         }}
         QListWidget::item {{
             padding: 8px;
-            border-radius: 4px;
+            border-radius: {R_SMALL}px;
             margin: 2px;
         }}
         QListWidget::item:selected {{
@@ -579,20 +588,20 @@ def get_menu_style(theme: Dict[str, Any]) -> str:
         QMenu {{
             background-color: {theme['bg_color']};
             border: 1px solid {theme['border_color']};
-            border-radius: 8px;
+            border-radius: {R_CARD}px;
             padding: 8px 4px;
         }}
         QMenu::item {{
             color: {theme['text_primary']};
             padding: 8px 24px 8px 8px;
-            font-size: 13px;
-            border-radius: 6px;
+            font-size: {TYPE_BODY}px;
+            border-radius: {R_CTRL}px;
             margin: 2px 4px;
         }}
         QMenu::item:selected {{
             background-color: {theme['accent_color']};
-            color: #ffffff;
-            border-radius: 6px;
+            color: {contrast_text_on(theme['accent_color'])};
+            border-radius: {R_CTRL}px;
         }}
         QMenu::item:disabled {{
             color: {theme['text_muted']};
@@ -615,12 +624,15 @@ def get_combobox_style(theme: Dict[str, Any]) -> str:
             background-color: {theme['input_bg']};
             color: {theme['text_primary']};
             border: 1px solid {theme['input_border']};
-            border-radius: 4px;
-            padding: 6px 10px;
-            font-size: 13px;
+            border-radius: {R_SMALL}px;
+            padding: 6px 12px;
+            font-size: {TYPE_BODY}px;
             outline: none;
         }}
-        QComboBox:focus {{ outline: none; }}
+        QComboBox:focus {{
+            outline: none;
+            border-color: {theme['accent_color']};
+        }}
         QComboBox:hover {{
             border-color: {theme['accent_color']};
         }}
@@ -632,7 +644,7 @@ def get_combobox_style(theme: Dict[str, Any]) -> str:
             background-color: {theme['bg_color']};
             color: {theme['text_primary']};
             selection-background-color: {theme['accent_color']};
-            selection-color: #ffffff;
+            selection-color: {contrast_text_on(theme['accent_color'])};
             border: 1px solid {theme['border_color']};
             outline: none;
         }}
@@ -646,7 +658,7 @@ def get_combobox_style(theme: Dict[str, Any]) -> str:
         }}
         QComboBox QAbstractItemView::item:selected {{
             background-color: {theme['accent_color']};
-            color: #ffffff;
+            color: {contrast_text_on(theme['accent_color'])};
         }}
     """
 
@@ -657,10 +669,10 @@ def get_lineedit_style(theme: Dict[str, Any]) -> str:
         QLineEdit {{
             background-color: {theme['input_bg']};
             border: 1px solid {theme['input_border']};
-            border-radius: 4px;
-            padding: 6px 10px;
+            border-radius: {R_SMALL}px;
+            padding: 6px 12px;
             color: {theme['text_primary']};
-            font-size: 13px;
+            font-size: {TYPE_BODY}px;
         }}
         QLineEdit:focus {{
             border-color: {theme['input_focus']};
@@ -673,7 +685,7 @@ def get_checkbox_style(theme: Dict[str, Any]) -> str:
     return f"""
         QCheckBox {{
             color: {theme['text_primary']};
-            font-size: 13px;
+            font-size: {TYPE_BODY}px;
             spacing: 8px;
             /* 指示器宽度为 0 后，Qt 仍在图标前保留 spacing(8px)，用负 margin 抵消，
                让图标与下方内容左对齐 */
@@ -695,11 +707,11 @@ def get_spinbox_style(theme: Dict[str, Any]) -> str:
         QSpinBox {{
             background-color: {theme['input_bg']};
             border: 1px solid {theme['input_border']};
-            border-radius: 6px;
+            border-radius: {R_CTRL}px;
             padding: 4px 8px;
             padding-right: 32px;
             color: {theme['text_primary']};
-            font-size: 13px;
+            font-size: {TYPE_BODY}px;
         }}
         QSpinBox:focus {{
             border-color: {theme['accent_color']};
@@ -822,3 +834,72 @@ class ThemeManager(QObject):
 def get_theme_manager() -> ThemeManager:
     """获取全局主题管理器"""
     return ThemeManager.instance()
+
+
+# ---------------------------------------------------------------------------
+# 设计代币：圆角 / 阴影 / 字号 / 间距 —— 全库唯一来源
+# ---------------------------------------------------------------------------
+# 圆角六档：指示条 / 小控件 / 标准控件 / 卡片容器 / 窗体弹窗 / pill(动态)。
+# 历史上散落的 5(≡6)、12(≡10)、11/14/15(=高/2 的 pill)、3/4 handle(=宽/2)
+# 已全部收敛到下列代币，禁止再写裸数字。
+R_IND = 1     # 细指示条 / 进度条
+R_SMALL = 4   # 小控件 / 图标按钮 / tooltip / 宽滚动条 handle
+R_CTRL = 6    # 标准控件 / 按钮 / 输入框 / 菜单项
+R_CARD = 8    # 卡片 / 容器 / 菜单外框
+R_WIN = 10    # 窗体内容框 / 弹窗 / 气泡
+
+
+def pill(size: float) -> float:
+    """pill 圆角 = 尺寸/2。size 传设计高度(按钮)或宽度(滚动条/把手)。"""
+    return size / 2.0
+
+
+# 字号刻度（micro/caption/body/title/head/subhead/display）
+TYPE_MICRO = 11
+TYPE_CAPTION = 12
+TYPE_BODY = 13
+TYPE_TITLE = 14
+TYPE_HEAD = 16
+TYPE_SUBHEAD = 18
+TYPE_DISPLAY = 20
+SPACE = 4  # 间距网格单位（padding 一律偶数、优先 4 的倍数）
+
+
+# 阴影三档 elevation：(blur, offsetY, alpha 系数)。颜色一律取 theme['shadow_color']，
+# 禁止硬编码纯黑——暗色主题下硬黑阴影发脏。
+SHADOW_LEVELS = {
+    'low': (8, 2, 0.6),    # toast / 轻浮层
+    'mid': (15, 2, 1.0),   # 主窗 / 二级窗
+    'high': (20, 4, 1.0),  # 弹窗 / 单词卡 / 提醒
+}
+
+
+def apply_shadow(widget, theme: Dict[str, Any], level: str = 'mid'):
+    """给 widget 挂统一 elevation 阴影，返回 effect 便于后续调整。"""
+    from PyQt6.QtWidgets import QGraphicsDropShadowEffect
+    from PyQt6.QtGui import QColor
+    blur, dy, k = SHADOW_LEVELS[level]
+    r, g, b, a = theme['shadow_color']
+    eff = QGraphicsDropShadowEffect(widget)
+    eff.setBlurRadius(blur)
+    eff.setOffset(0, dy)
+    eff.setColor(QColor(r, g, b, int(a * k)))
+    widget.setGraphicsEffect(eff)
+    return eff
+
+
+def apply_placeholder_palette(theme: Dict[str, Any]) -> None:
+    """把 text_placeholder 代币接进全局 QPalette（占位符颜色唯一来源）。
+
+    QSS 无法表达占位符色；此前该代币定义了却从未被使用，暗色下占位符
+    对比度听天由命。改 app palette 的 PlaceholderText role 全控件继承。
+    """
+    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtGui import QPalette, QColor
+    app = QApplication.instance()
+    if app is None:
+        return
+    pal = app.palette()
+    pal.setColor(QPalette.ColorRole.PlaceholderText,
+                 QColor(theme['text_placeholder']))
+    app.setPalette(pal)

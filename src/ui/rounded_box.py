@@ -14,16 +14,18 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QFrame
 
+import math
+
 
 class RoundedBoxFrame(QFrame):
-    """圆角底色 + 圆角描边的容器框，焦点态描边换强调色。"""
+    """圆角底色 + 圆角描边的容器框，焦点态描边换中性焦点色（调用方传入）。"""
 
     def __init__(self, parent=None, radius: float = 6.0):
         super().__init__(parent)
         self._radius = float(radius)
         self._bg = QColor("#ffffff")
         self._border = QColor("#e0e0e0")
-        self._focus_border = QColor("#007aff")
+        self._focus_border = QColor("#007AFF")
         self._focused = False
         # 不让 QSS/palette 方形打底盖住圆角
         self.setAutoFillBackground(False)
@@ -45,15 +47,25 @@ class RoundedBoxFrame(QFrame):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         # 描边恒为 1 个「物理」像素：paintEvent 的 painter 已带 dpr 基础变换
-        # （逻辑→物理），再乘 1/dpr 即进入物理像素空间作图，中心线矩形取
-        # (0.5, 0.5, dw-1, dh-1) → 四边中心线构造上落在物理半像素，直线边
-        # 整列纯色。逻辑 1px 在分数 DPI(如125%)下是 1.25 物理像素、跨网格
-        # 抗锯齿不均匀 → 边缘毛刺，故不用逻辑宽度。
+        # （逻辑→物理），再乘 1/dpr 即进入物理像素空间作图。
+        # 中心线还必须补偿「窗口物理原点的小数部分」：deviceTransform 的
+        # dx/dy 是 widget 左上角的全局物理坐标，窗口居中/布局常使其带小数
+        # （如 y=123.4）。不补偿时该方向两条边的中心线落在 x.9 而非 x.5，
+        # 1px 描边被抗锯齿拆成 0.95+0.39 两行 → 观感比另一方向细/淡。
+        t = p.deviceTransform()
+        fx = t.dx() - math.floor(t.dx())
+        fy = t.dy() - math.floor(t.dy())
         dpr = self.devicePixelRatioF() or 1.0
         dw = round(self.width() * dpr)
         dh = round(self.height() * dpr)
         p.scale(1.0 / dpr, 1.0 / dpr)
-        center = QRectF(0.5, 0.5, dw - 1.0, dh - 1.0)
+        # 整盒再内缩 1 物理像素：paintEvent 被裁剪到 widget 矩形，而裁剪边界
+        # 带小数（= 原点小数部分）。描边若贴边对齐物理半像素，frac>0 的那条边
+        # 会被裁掉 frac（顶边几乎消失）。内缩 1px 后四边中心线都落在裁剪区内
+        # 的物理半像素上 → 完整 1px、四边等宽，且与原点小数无关。
+        inset = 1.0
+        center = QRectF(0.5 - fx + inset, 0.5 - fy + inset,
+                        dw - 1.0 - 2.0 * inset, dh - 1.0 - 2.0 * inset)
         radius = max(0.0, self._radius * dpr - 0.5)
         path = QPainterPath()
         path.addRoundedRect(center, radius, radius)

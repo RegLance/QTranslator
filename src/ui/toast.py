@@ -8,6 +8,10 @@
 只依赖 Qt，不反向依赖 main，避免循环导入。
 """
 from PyQt6.QtCore import Qt, QTimer
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QPushButton,
@@ -148,42 +152,38 @@ class SimpleToastWidget(FadeableToastBase):
         self._container.setStyleSheet(f"""
             QFrame#toastContainer {{
                 background-color: {bg_color};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
             }}
         """)
 
         # 勾选图标
         icon_label = QLabel("✓")
-        icon_label.setStyleSheet("""
-            QLabel {
+        icon_label.setStyleSheet(f"""
+            QLabel {{
                 color: #ffffff;
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 background-color: transparent;
-            }
+            }}
         """)
         layout.addWidget(icon_label)
 
         # 文字
         msg_label = QLabel(message)
-        msg_label.setStyleSheet("""
-            QLabel {
+        msg_label.setStyleSheet(f"""
+            QLabel {{
                 color: #ffffff;
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 background-color: transparent;
-            }
+            }}
         """)
         layout.addWidget(msg_label)
 
         # 宽度自适应文字长度
         self.adjustSize()
 
-        # 添加阴影
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(8)
-        shadow.setColor(QColor(0, 0, 0, 60))
-        shadow.setOffset(0, 2)
-        self.setGraphicsEffect(shadow)
+        # 添加阴影（统一 elevation 代币）
+        _T.apply_shadow(self, _T.get_theme(), 'low')
 
     @staticmethod
     def show_message(message: str):
@@ -229,28 +229,28 @@ class ToastWidget(FadeableToastBase):
         self.setStyleSheet(f"""
             QWidget {{
                 background-color: {bg_color};
-                border-radius: 8px;
+                border-radius: {_T.R_CARD}px;
             }}
         """)
 
         # 标题
         title_label = QLabel(f"{icon} {title}")
-        title_label.setStyleSheet("""
-            QLabel {
+        title_label.setStyleSheet(f"""
+            QLabel {{
                 color: #ffffff;
-                font-size: 14px;
+                font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
-            }
+            }}
         """)
         layout.addWidget(title_label)
 
         # 消息
         msg_label = QLabel(message)
-        msg_label.setStyleSheet("""
-            QLabel {
+        msg_label.setStyleSheet(f"""
+            QLabel {{
                 color: #ffffff;
-                font-size: 12px;
-            }
+                font-size: {_T.TYPE_CAPTION}px;
+            }}
         """)
         layout.addWidget(msg_label)
 
@@ -258,12 +258,8 @@ class ToastWidget(FadeableToastBase):
         self.setFixedWidth(280)
         self.adjustSize()
 
-        # 添加阴影
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(10)
-        shadow.setColor(QColor(0, 0, 0, 80))
-        shadow.setOffset(0, 2)
-        self.setGraphicsEffect(shadow)
+        # 添加阴影（统一 elevation 代币）
+        _T.apply_shadow(self, _T.get_theme(), 'low')
 
     @staticmethod
     def show_message(title: str, message: str, msg_type: str = "info"):
@@ -313,7 +309,7 @@ class UndoToastWidget(FadeableToastBase):
             QFrame#undoToastContainer {{
                 background-color: {theme['bg_color']};
                 border: 1px solid {theme['border_color']};
-                border-radius: 6px;
+                border-radius: {_T.R_CTRL}px;
             }}
         """)
 
@@ -321,7 +317,7 @@ class UndoToastWidget(FadeableToastBase):
         msg_label.setStyleSheet(f"""
             QLabel {{
                 color: {theme['text_primary']};
-                font-size: 13px;
+                font-size: {_T.TYPE_BODY}px;
                 background-color: transparent;
                 border: none;
             }}
@@ -335,9 +331,9 @@ class UndoToastWidget(FadeableToastBase):
                 background-color: {theme['accent_color']};
                 color: #ffffff;
                 border: none;
-                border-radius: 4px;
-                padding: 4px 14px;
-                font-size: 13px;
+                border-radius: {_T.R_SMALL}px;
+                padding: 4px 12px;
+                font-size: {_T.TYPE_BODY}px;
                 font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {theme['accent_hover']}; }}
@@ -347,11 +343,7 @@ class UndoToastWidget(FadeableToastBase):
 
         self.adjustSize()
 
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(8)
-        shadow.setColor(QColor(0, 0, 0, 60))
-        shadow.setOffset(0, 2)
-        self.setGraphicsEffect(shadow)
+        _T.apply_shadow(self, _T.get_theme(), 'low')
 
     def _on_undo(self):
         cb = self._undo_callback

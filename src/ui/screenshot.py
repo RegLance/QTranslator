@@ -22,6 +22,11 @@ try:
 except ImportError:
     from src.utils.i18n import t
 
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
+
 import time
 from typing import List, Optional, Tuple
 
@@ -218,14 +223,14 @@ class ScreenshotOverlay(QWidget):
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setIcon(self._make_tool_icon(confirm))
         btn.setIconSize(QSize(20, 20))
-        btn.setStyleSheet("""
-            QPushButton {
+        btn.setStyleSheet(f"""
+            QPushButton {{
                 background-color: rgba(45, 45, 45, 0.85);
                 border: none;
-                border-radius: 4px;
-            }
-            QPushButton:hover { background-color: rgba(70, 70, 70, 0.95); }
-            QPushButton:pressed { background-color: rgba(25, 25, 25, 0.95); }
+                border-radius: {_T.R_SMALL}px;
+            }}
+            QPushButton:hover {{ background-color: rgba(70, 70, 70, 0.95); }}
+            QPushButton:pressed {{ background-color: rgba(25, 25, 25, 0.95); }}
         """)
         btn.clicked.connect(self._confirm if confirm else self._cancel)
         return btn

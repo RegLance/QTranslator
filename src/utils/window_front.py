@@ -169,6 +169,30 @@ def bring_to_front_once(widget: QWidget) -> None:
         _set_topmost(widget, False)  # 无置顶冲突：立即降级为普通窗口，不常驻置顶
 
 
+def exec_topmost_dialog(dlg, parent: QWidget):
+    """模态执行任意 QDialog（取色窗等），保证不被「始终置顶」翻译窗盖住。
+
+    与 show_modal_message_box 同一套路：owned window 会跟随 owner 的 z 序，
+    父窗口失焦降级会把模态子窗一并拖出置顶带 → 必须豁免降级 + Win32 双重
+    置顶；结束后把父窗口拉回前台。返回 exec() 结果。
+    """
+    dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
+    _set_topmost(dlg, True)  # show 之后 winId 才有效
+    if parent is not None:
+        parent._modal_box_active = True
+    try:
+        result = dlg.exec()
+    finally:
+        if parent is not None:
+            parent._modal_box_active = False
+    if parent is not None:
+        bring_to_front_once(parent)
+    return result
+
+
 def show_modal_message_box(
     parent: QWidget,
     icon: QMessageBox.Icon,

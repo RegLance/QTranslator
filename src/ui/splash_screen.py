@@ -4,6 +4,11 @@ try:
 except ImportError:
     from src.utils.i18n import t
 
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
+
 import math
 import time as _time
 from pathlib import Path
@@ -126,7 +131,8 @@ class SplashScreen(QWidget):
         self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status_label.setObjectName("splashStatusLabel")
         self._status_label.setStyleSheet(
-            "#splashStatusLabel { color: #555; font-size: 14px; background-color: transparent; }"
+            "#splashStatusLabel { color: #555; font-size: "
+            + str(_T.TYPE_TITLE) + "px; background-color: transparent; }"
         )
         layout.addWidget(self._status_label)
 

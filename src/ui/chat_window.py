@@ -12,6 +12,10 @@ except ImportError:
     from src.utils.i18n import t
 
 import html
+try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
 import json
 import os
 import re
@@ -53,6 +57,36 @@ except ImportError:
     from src.config import get_config, APP_NAME
     from src.utils.logger import log_info, log_error, log_debug
     from src.utils.theme import get_theme
+
+
+def _chat_sb_builder(width: int):
+    """chat 自定义滚动条 QSS 的 alpha 版（供 scroll_fade 闲时淡显隐）。"""
+    def build(th, a):
+        handle = _T._with_alpha(th['text_muted'], a)
+        hover = _T._with_alpha(th['text_secondary'], a)
+        return f"""
+            QScrollBar:vertical {{ background: transparent; width: {width}px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: {handle}; border-radius: {_T.pill(width)}px; min-height: 24px; }}
+            QScrollBar::handle:vertical:hover {{ background: {hover}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+        """
+    return build
+
+
+def _chat_sb_builder(width: int):
+    """chat 自定义滚动条 QSS 的 alpha 版（供 scroll_fade 闲时淡显隐）。"""
+    def build(th, a):
+        handle = _T._with_alpha(th['text_muted'], a)
+        hover = _T._with_alpha(th['text_secondary'], a)
+        return f"""
+            QScrollBar:vertical {{ background: transparent; width: {width}px; margin: 2px; }}
+            QScrollBar::handle:vertical {{ background: {handle}; border-radius: {_T.pill(width)}px; min-height: 24px; }}
+            QScrollBar::handle:vertical:hover {{ background: {hover}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+        """
+    return build
     from src.core.chat_store import get_chat_store
     from src.core.skills import get_skill_manager
     from src.core.skill_tools import get_skill_local_tools
@@ -1031,8 +1065,8 @@ class _ToolStatusChip(QLabel):
             "#toolStatusChip {"
             f" background-color: {_with_alpha(th['bg_color'], 0.92 * a)};"
             f" border: 1px solid {_with_alpha(th['border_color'], a)};"
-            f" border-radius: 10px; color: {_with_alpha(th['text_secondary'], a)};"
-            " font-size: 12px; padding: 3px 10px; }")
+            f" border-radius: {_T.R_WIN}px; color: {_with_alpha(th['text_secondary'], a)};"
+            " font-size: " + str(_T.TYPE_CAPTION) + "px; padding: 4px 12px; }")
         self.setText(f"{self._FRAMES[self._phase]}  {self._text}")
         self.adjustSize()
         self._reposition()
@@ -1158,10 +1192,20 @@ class ChatWindow(QWidget):
         self._reasoning_buffer = ""  # 思考模型的流式思考内容缓冲
         self._reason_follow = True  # 思考框折叠时是否跟随到底
         self._main_follow = True  # 主消息区是否自动跟随到底
+        # eased 追底：流式期间滚动值用 120ms OutCubic 追新底，不再硬跳
+        self._main_follow_driver = None
+        self._main_auto_scrolling = False
+        self._reason_follow_driver = None
+        self._reason_auto_scrolling = False
 
         self._setup_ui()
         self._apply_theme()
         self._applied_theme_signature = self._theme_signature()
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
 
         # 主题切换时立即刷新（否则切主题后窗口仍是旧样式）
         try:
@@ -1404,6 +1448,15 @@ class ChatWindow(QWidget):
         self._input_edit.installEventFilter(self)
         input_box_layout.addWidget(self._input_edit)
         self._input_resize_handle.attach(self._input_edit)
+        # 滚动条闲时淡显隐（与翻译窗同套行为；chat 自定义 QSS 用 alpha builder）
+        try:
+            from .scroll_fade import attach_scroll_fade
+        except ImportError:
+            from src.ui.scroll_fade import attach_scroll_fade
+        attach_scroll_fade(self._session_list, builder=_chat_sb_builder(6))
+        attach_scroll_fade(self._message_scroll, builder=_chat_sb_builder(8))
+        attach_scroll_fade(self._input_edit, builder=_chat_sb_builder(6))
+        self._message_scroll.viewport().installEventFilter(self)
 
         # 发送图标按钮：浮于输入框右下角（不进布局，Resize 时定位）
         try:
@@ -1479,22 +1532,22 @@ class ChatWindow(QWidget):
             #chatContentFrame {{
                 background-color: {bg};
                 border: 1px solid {border};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
             }}
         """)
         self._title_bar.setStyleSheet(f"""
             #chatTitleBar {{ background-color: {bg2}; border-top-left-radius: 10px; border-top-right-radius: 10px; }}
-            #chatTitleLabel {{ color: {text1}; font-size: 13px; font-weight: 600; background: transparent; }}
+            #chatTitleLabel {{ color: {text1}; font-size: {_T.TYPE_BODY}px; font-weight: 600; background: transparent; }}
             #chatMinimizeBtn {{
                 background-color: transparent; color: {t['text_muted']}; border: none;
-                border-radius: 11px; font-size: 10px; font-weight: bold;
+                border-radius: {_T.pill(22)}px; font-size: {_T.TYPE_CAPTION}px; font-weight: bold;
             }}
             #chatMinimizeBtn:hover {{
                 background-color: {t['button_hover']}; color: {text1};
             }}
             #chatMaximizeBtn {{
                 background-color: transparent; color: {t['text_muted']}; border: none;
-                border-radius: 11px; font-size: 12px; font-weight: bold;
+                border-radius: {_T.pill(22)}px; font-size: {_T.TYPE_CAPTION}px; font-weight: bold;
                 padding-bottom: 2px;
             }}
             #chatMaximizeBtn:hover {{
@@ -1502,7 +1555,7 @@ class ChatWindow(QWidget):
             }}
             #chatCloseBtn {{
                 background-color: transparent; color: {t['text_muted']}; border: none;
-                border-radius: 11px; font-size: 14px; font-weight: bold;
+                border-radius: {_T.pill(22)}px; font-size: {_T.TYPE_TITLE}px; font-weight: bold;
                 padding-bottom: 1px;
             }}
             #chatCloseBtn:hover {{
@@ -1528,7 +1581,7 @@ class ChatWindow(QWidget):
                 font-size: {max(font_size - 2, 12)}px; outline: none;
             }}
             #sessionList::item {{
-                padding: 8px 10px; border-radius: 8px; margin: 1px 2px;
+                padding: 8px 12px; border-radius: {_T.R_CARD}px; margin: 1px 2px;
                 color: {item_text};
             }}
             #sessionList::item:selected {{ background-color: transparent; color: {item_text}; border: 1px solid {text2}; }}
@@ -1537,7 +1590,7 @@ class ChatWindow(QWidget):
                 background: transparent; width: 6px; margin: 2px;
             }}
             #sessionList QScrollBar::handle:vertical {{
-                background: {border}; border-radius: 3px; min-height: 24px;
+                background: {border}; border-radius: {_T.pill(6)}px; min-height: 24px;
             }}
             #sessionList QScrollBar::handle:vertical:hover {{ background: {text2}; }}
             #sessionList QScrollBar::add-line:vertical, #sessionList QScrollBar::sub-line:vertical {{ height: 0; }}
@@ -1546,8 +1599,8 @@ class ChatWindow(QWidget):
         self._new_session_btn.setStyleSheet(f"""
             #newSessionBtn {{
                 background-color: transparent; color: {text1};
-                border: 1px solid {border}; border-radius: 8px;
-                font-size: 13px; font-weight: 600;
+                border: 1px solid {border}; border-radius: {_T.R_CARD}px;
+                font-size: {_T.TYPE_BODY}px; font-weight: 600;
             }}
             #newSessionBtn:hover {{ background-color: {t['button_hover']}; }}
             #newSessionBtn:pressed {{ background-color: {t['button_hover']}; }}
@@ -1555,8 +1608,8 @@ class ChatWindow(QWidget):
         self._skill_combo.setStyleSheet(f"""
             #skillBtn {{
                 background-color: {bg2}; color: {text1};
-                border: 1px solid {border}; border-radius: 14px;
-                padding: 3px 12px; font-size: 12px;
+                border: 1px solid {border}; border-radius: {_T.pill(28)}px;
+                padding: 4px 12px; font-size: {_T.TYPE_CAPTION}px;
             }}
             #skillBtn:hover {{ border-color: {text2}; color: {text1}; }}
             #skillBtn::menu-indicator {{ image: none; }}
@@ -1564,8 +1617,8 @@ class ChatWindow(QWidget):
         self._mcp_btn.setStyleSheet(f"""
             #mcpBtn {{
                 background-color: {bg2}; color: {text1};
-                border: 1px solid {border}; border-radius: 14px;
-                padding: 3px 12px; font-size: 12px;
+                border: 1px solid {border}; border-radius: {_T.pill(28)}px;
+                padding: 4px 12px; font-size: {_T.TYPE_CAPTION}px;
             }}
             #mcpBtn:hover {{ border-color: {text2}; color: {text1}; }}
             #mcpBtn::menu-indicator {{ image: none; }}
@@ -1573,8 +1626,8 @@ class ChatWindow(QWidget):
         self._clear_ctx_btn.setStyleSheet(f"""
             #clearCtxBtn {{
                 background-color: transparent; color: {text2};
-                border: 1px solid {border}; border-radius: 14px;
-                padding: 3px 12px; font-size: 12px;
+                border: 1px solid {border}; border-radius: {_T.pill(28)}px;
+                padding: 4px 12px; font-size: {_T.TYPE_CAPTION}px;
             }}
             #clearCtxBtn:hover {{ color: {text1}; border-color: {text2}; }}
         """)
@@ -1587,7 +1640,7 @@ class ChatWindow(QWidget):
                 background: transparent; width: 8px; margin: 2px;
             }}
             #messageView QScrollBar::handle:vertical {{
-                background: {border}; border-radius: 4px; min-height: 30px;
+                background: {border}; border-radius: {_T.pill(8)}px; min-height: 30px;
             }}
             #messageView QScrollBar::handle:vertical:hover {{ background: {text2}; }}
             #messageView QScrollBar::add-line:vertical, #messageView QScrollBar::sub-line:vertical {{ height: 0; }}
@@ -1596,13 +1649,13 @@ class ChatWindow(QWidget):
             #messageView QScrollBar::handle:vertical:disabled {{ background: transparent; }}
             #bubbleUser {{
                 background-color: transparent; color: {text1};
-                border: 1px solid {border}; border-radius: 12px;
+                border: 1px solid {border}; border-radius: {_T.R_WIN}px;
                 padding: 8px 12px; font-size: {font_size}px;
             }}
             #bubbleAssistant {{
                 background-color: {bg2}; color: {text1};
                 border: 1px solid {border};
-                border-radius: 12px; padding: 8px 12px;
+                border-radius: {_T.R_WIN}px; padding: 8px 12px;
                 font-size: {font_size}px;
             }}
             #bubbleUser pre, #bubbleAssistant pre {{
@@ -1613,16 +1666,16 @@ class ChatWindow(QWidget):
             #bubbleReasoning {{
                 background-color: transparent;
                 border: 1px dashed {border};
-                border-radius: 12px;
+                border-radius: {_T.R_WIN}px;
             }}
             #bubbleReasoning QLabel {{ background: transparent; }}
             #bubbleContentText {{ color: {text1}; font-size: {font_size}px; }}
             #reasoningTitle {{
-                color: {text2}; font-size: 12px; background: transparent;
+                color: {text2}; font-size: {_T.TYPE_CAPTION}px; background: transparent;
             }}
             #reasoningToggle {{
                 color: {text2}; background: transparent; border: none;
-                font-size: 12px; padding: 0 4px;
+                font-size: {_T.TYPE_CAPTION}px; padding: 0 4px;
             }}
             #reasoningToggle:hover {{ color: {text1}; }}
             #reasoningContent {{
@@ -1634,28 +1687,28 @@ class ChatWindow(QWidget):
                 background: transparent; width: 6px; margin: 1px;
             }}
             #reasoningScroll QScrollBar::handle:vertical {{
-                background: {border}; border-radius: 3px; min-height: 20px;
+                background: {border}; border-radius: {_T.pill(6)}px; min-height: 20px;
             }}
             #reasoningScroll QScrollBar::handle:vertical:hover {{ background: {text2}; }}
             #reasoningScroll QScrollBar::add-line:vertical, #reasoningScroll QScrollBar::sub-line:vertical {{ height: 0; }}
             #reasoningScroll QScrollBar::add-page:vertical, #reasoningScroll QScrollBar::sub-page:vertical {{ background: transparent; }}
             #emptyTitle {{
-                color: {text1}; font-size: 20px; font-weight: 700; background: transparent;
+                color: {text1}; font-size: {_T.TYPE_DISPLAY}px; font-weight: 700; background: transparent;
             }}
         """)
         self._input_edit.setStyleSheet(f"""
             #chatInput {{
                 background: {bg2}; color: {text1};
-                border: 1px solid {border}; border-radius: 12px;
-                padding: 8px 10px; font-size: {font_size}px;
-                selection-background-color: {accent}; selection-color: #ffffff;
+                border: 1px solid {border}; border-radius: {_T.R_WIN}px;
+                padding: 8px 12px; font-size: {font_size}px;
+                selection-background-color: {accent}; selection-color: {_T.contrast_text_on(accent)};
             }}
-            #chatInput:focus {{ border: 2px solid {text2}; padding: 7px 9px; }}
+            #chatInput:focus {{ border: 2px solid {text2}; padding: 8px 8px; }}
             #chatInput QScrollBar:vertical {{
                 background: transparent; width: 6px; margin: 2px;
             }}
             #chatInput QScrollBar::handle:vertical {{
-                background: {border}; border-radius: 3px; min-height: 20px;
+                background: {border}; border-radius: {_T.pill(6)}px; min-height: 20px;
             }}
             #chatInput QScrollBar::add-line:vertical, #chatInput QScrollBar::sub-line:vertical {{ height: 0; }}
             #chatInput QScrollBar::add-page:vertical, #chatInput QScrollBar::sub-page:vertical {{ background: transparent; }}
@@ -1663,7 +1716,7 @@ class ChatWindow(QWidget):
         self._send_btn.setStyleSheet(f"""
             #sendBtn {{
                 background-color: transparent; border: none;
-                border-radius: 15px;
+                border-radius: {_T.pill(30)}px;
             }}
             #sendBtn:hover {{ background-color: {t['button_hover']}; }}
             #sendBtn:pressed {{ background-color: {t['button_hover']}; }}
@@ -1671,7 +1724,7 @@ class ChatWindow(QWidget):
         """)
         self._input_resize_handle.setStyleSheet(f"""
             #inputResizeHandle {{ background: transparent; }}
-            #inputResizeHandle:hover {{ background: {border}; border-radius: 3px; }}
+            #inputResizeHandle:hover {{ background: {border}; border-radius: {_T.pill(6)}px; }}
         """)
         # 纸飞机发送图标随主题重建：常态用主文字色，禁用态用边框色变淡
         self._send_icon = self._make_send_icon(text1)
@@ -1682,7 +1735,7 @@ class ChatWindow(QWidget):
         self._position_send_btn()
         self._skill_label.setObjectName("skillLabel")
         self._skill_label.setStyleSheet(
-            f"#skillLabel {{ color: {text2}; font-size: 12px; background: transparent; }}")
+            f"#skillLabel {{ color: {text2}; font-size: {_T.TYPE_CAPTION}px; background: transparent; }}")
 
         # 侧栏背景亮度决定的条目文字色（供渲染委托的垃圾桶图标跟随）
         self._session_item_text_color = self._contrast_color(bg2)
@@ -2055,6 +2108,14 @@ class ChatWindow(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def eventFilter(self, obj, event):
+        # 用户滚轮立即接管：取消 eased 追底，跟随意图交还给 valueChanged 判定
+        if event.type() == QEvent.Type.Wheel:
+            if obj is self._message_scroll.viewport():
+                self._cancel_main_follow_anim()
+            else:
+                rs = self._stream_reason_scroll
+                if rs is not None and obj is rs.viewport():
+                    self._cancel_reason_follow_anim()
         # 发送图标跟随输入区尺寸变化固定在右下角
         if obj is self._input_box and event.type() == QEvent.Type.Resize:
             self._position_send_btn()
@@ -2657,8 +2718,8 @@ class ChatWindow(QWidget):
                 background-color: transparent;
                 color: {icon_color};
                 border: none;
-                border-radius: 11px;
-                font-size: 14px;
+                border-radius: {_T.pill(22)}px;
+                font-size: {_T.TYPE_TITLE}px;
             }}
             QPushButton#rewindBtn:hover {{
                 background-color: {theme['button_hover']};
@@ -2805,6 +2866,12 @@ class ChatWindow(QWidget):
         scroll.setObjectName("reasoningScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        try:
+            from .scroll_fade import attach_scroll_fade
+        except ImportError:
+            from src.ui.scroll_fade import attach_scroll_fade
+        attach_scroll_fade(scroll, builder=_chat_sb_builder(6))
+        scroll.viewport().installEventFilter(self)
         rlabel = QLabel()
         rlabel.setObjectName("reasoningContent")
         if plain:
@@ -2954,14 +3021,40 @@ class ChatWindow(QWidget):
             return
         if not (self._worker and self._worker.isRunning()):
             return
+        self._follow_main_eased(maxv)
+
+    def _follow_main_eased(self, maxv: int):
+        """流式追底：从当前值 eased 追到新底；chunk 高频到来时不断续接，
+        观感是连续平滑跟随而非逐 chunk 硬跳。用户滚轮立即让权。"""
+        from .anim_clock import animate_float, stop_driver
+        bar = self._message_scroll.verticalScrollBar()
         self._message_scroll.stopSmooth()
-        bar.setValue(maxv)
+        stop_driver(self._main_follow_driver)
+        self._main_auto_scrolling = True
+
+        def _done():
+            self._main_auto_scrolling = False
+            self._main_follow_driver = None
+            if self._main_follow:
+                bar.setValue(bar.maximum())
+
+        self._main_follow_driver = animate_float(
+            self, bar.value(), maxv, 120,
+            on_update=lambda v: bar.setValue(int(v)), on_finished=_done)
+
+    def _cancel_main_follow_anim(self):
+        from .anim_clock import stop_driver
+        stop_driver(self._main_follow_driver)
+        self._main_follow_driver = None
+        self._main_auto_scrolling = False
 
     def _on_main_scroll_moved(self, value: int):
         """用户在主消息区上滚时暂停自动跟随，滚回底部附近恢复"""
         bar = self._message_scroll.verticalScrollBar()
         if self.sender() is not bar:
             return
+        if self._main_auto_scrolling:
+            return  # 自家 eased 追底的中间值不算用户意图
         self._main_follow = (bar.maximum() - value) <= 40
 
     def _near_bottom(self) -> bool:
@@ -2999,14 +3092,39 @@ class ChatWindow(QWidget):
             return
         if not (self._worker and self._worker.isRunning()):
             return
+        self._follow_reason_eased(rs, maxv)
+
+    def _follow_reason_eased(self, rs, maxv: int):
+        """思考框流式追底（eased，与主消息区同套）。"""
+        from .anim_clock import animate_float, stop_driver
+        bar = rs.verticalScrollBar()
         rs.stopSmooth()
-        rs.verticalScrollBar().setValue(maxv)
+        stop_driver(self._reason_follow_driver)
+        self._reason_auto_scrolling = True
+
+        def _done():
+            self._reason_auto_scrolling = False
+            self._reason_follow_driver = None
+            if self._reason_follow:
+                bar.setValue(bar.maximum())
+
+        self._reason_follow_driver = animate_float(
+            self, bar.value(), maxv, 120,
+            on_update=lambda v: bar.setValue(int(v)), on_finished=_done)
+
+    def _cancel_reason_follow_anim(self):
+        from .anim_clock import stop_driver
+        stop_driver(self._reason_follow_driver)
+        self._reason_follow_driver = None
+        self._reason_auto_scrolling = False
 
     def _on_reason_scroll_moved(self, value: int):
         """用户手动滚离底部时暂停跟随，滚回底部恢复"""
         rs = self._stream_reason_scroll
         if rs is None or self.sender() is not rs.verticalScrollBar():
             return
+        if self._reason_auto_scrolling:
+            return  # 自家 eased 追底的中间值不算用户意图
         self._reason_follow = (rs.verticalScrollBar().maximum() - value) < 40
 
     def _update_stream_display(self, body_extra: str = ""):

@@ -1,6 +1,15 @@
 """单词查询浮动弹窗模块 — 选中英文单词时显示发音、释义与收藏入口。"""
 from __future__ import annotations
 try:
+    from ..utils import theme as _T
+except ImportError:
+    from src.utils import theme as _T
+
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
+try:
     from ..utils.i18n import t
 except ImportError:
     from src.utils.i18n import t
@@ -226,12 +235,8 @@ class WordPopup(QFrame):
         # 不接收键盘焦点：卡片内只有按钮（鼠标）与可选中的标签（鼠标）
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-        # 阴影
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(18)
-        shadow.setColor(QColor(0, 0, 0, 120))
-        shadow.setOffset(0, 4)
-        self.setGraphicsEffect(shadow)
+        # 阴影（统一 elevation 代币，颜色走主题）
+        _T.apply_shadow(self, _T.get_theme(), 'high')
 
         # ---- 外框 ----
         layout = QVBoxLayout(self)
@@ -261,7 +266,7 @@ class WordPopup(QFrame):
         self._word_label.setFont(font)
         header_row.addWidget(self._word_label, 1)
 
-        self._collect_btn = QPushButton()
+        self._collect_btn = AnimatedButton()
         self._collect_btn.setObjectName("popupCollectBtn")
         self._collect_btn.setFixedSize(30, 30)
         self._collect_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -270,7 +275,7 @@ class WordPopup(QFrame):
         header_row.addWidget(self._collect_btn)
 
         # 朗读按钮
-        self._speak_btn = QPushButton()
+        self._speak_btn = AnimatedButton()
         self._speak_btn.setObjectName("popupSpeakBtn")
         self._speak_btn.setFixedSize(30, 30)
         self._speak_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -474,7 +479,7 @@ class WordPopup(QFrame):
         self._content.setStyleSheet(f"""
             QFrame#wordPopupContent {{
                 background-color: {t['bg_color']};
-                border-radius: 10px;
+                border-radius: {_T.R_WIN}px;
                 border: 1px solid {t['border_color']};
             }}
 
@@ -516,7 +521,7 @@ class WordPopup(QFrame):
             QPushButton#popupCollectBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 15px;
+                border-radius: {_T.pill(30)}px;
             }}
             QPushButton#popupCollectBtn:hover {{
                 background-color: {t['button_hover']};
@@ -525,7 +530,7 @@ class WordPopup(QFrame):
             QPushButton#popupSpeakBtn {{
                 background-color: transparent;
                 border: none;
-                border-radius: 15px;
+                border-radius: {_T.pill(30)}px;
             }}
             QPushButton#popupSpeakBtn:hover {{
                 background-color: {t['button_hover']};
@@ -824,6 +829,10 @@ class WordPopup(QFrame):
                 voc.put_item(self._word, self._definition)
                 self._is_collected = True
             self._collect_btn.setIcon(self._create_star_icon(self._is_collected))
+            try:
+                self._collect_btn.pulse()
+            except Exception:
+                pass
             self.collection_changed.emit()
         except Exception:
             pass

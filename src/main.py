@@ -3012,31 +3012,48 @@ class SettingsDialog(QWidget):
             hotkey_manager = get_hotkey_manager()
             if old_hotkey != new_hotkey:
                 try:
-                    hotkey_manager.update_hotkey(new_hotkey, "translator_window")
-                    log_info(f"翻译窗口热键已更新: {old_hotkey} -> {new_hotkey}")
+                    if hotkey_manager.update_hotkey(new_hotkey, "translator_window"):
+                        log_info(f"翻译窗口热键已更新: {old_hotkey} -> {new_hotkey}")
+                    else:
+                        log_error(f"翻译窗口热键更新失败: {old_hotkey} -> {new_hotkey}")
                 except Exception as e:
                     log_error(f"更新翻译窗口热键失败: {e}")
 
             if old_writing_hotkey != new_writing_hotkey:
                 try:
-                    hotkey_manager.update_hotkey(new_writing_hotkey, "writing")
-                    log_info(f"写作热键已更新: {old_writing_hotkey} -> {new_writing_hotkey}")
+                    if hotkey_manager.update_hotkey(new_writing_hotkey, "writing"):
+                        log_info(f"写作热键已更新: {old_writing_hotkey} -> {new_writing_hotkey}")
+                    else:
+                        log_error(f"写作热键更新失败: {old_writing_hotkey} -> {new_writing_hotkey}")
                 except Exception as e:
                     log_error(f"更新写作热键失败: {e}")
 
             if old_sel_tr_hotkey != new_sel_tr_hotkey:
                 try:
-                    hotkey_manager.update_hotkey(new_sel_tr_hotkey, "selection_translate")
-                    log_info(f"选中翻译热键已更新: {old_sel_tr_hotkey} -> {new_sel_tr_hotkey}")
+                    if hotkey_manager.update_hotkey(new_sel_tr_hotkey, "selection_translate"):
+                        log_info(f"选中翻译热键已更新: {old_sel_tr_hotkey} -> {new_sel_tr_hotkey}")
+                    else:
+                        log_error(f"选中翻译热键更新失败: {old_sel_tr_hotkey} -> {new_sel_tr_hotkey}")
                 except Exception as e:
                     log_error(f"更新选中翻译热键失败: {e}")
 
             if old_ai_chat_hotkey != new_ai_chat_hotkey:
                 try:
-                    hotkey_manager.update_hotkey(new_ai_chat_hotkey, "ai_chat")
-                    log_info(f"AI 对话热键已更新: {old_ai_chat_hotkey} -> {new_ai_chat_hotkey}")
+                    if hotkey_manager.update_hotkey(new_ai_chat_hotkey, "ai_chat"):
+                        log_info(f"AI 对话热键已更新: {old_ai_chat_hotkey} -> {new_ai_chat_hotkey}")
+                    else:
+                        log_error(f"AI 对话热键更新失败: {old_ai_chat_hotkey} -> {new_ai_chat_hotkey}")
                 except Exception as e:
                     log_error(f"更新 AI 对话热键失败: {e}")
+
+            # 无论热键是否变化，都重装一次监听器：
+            # 钩子可能被 Windows 静默卸载（快捷键失效但其他功能正常），
+            # 用户重新保存设置时应能顺手修复，而不是因"组合没变"被跳过。
+            try:
+                if not hotkey_manager.reinstall_all():
+                    log_error("保存设置后重装热键监听器失败")
+            except Exception as e:
+                log_error(f"保存设置后重装热键监听器失败: {e}")
 
             if old_blacklist_exes != new_blacklist_exes:
                 try:
@@ -3398,6 +3415,40 @@ class CustomActionWorker(QThread):
             self.failed.emit(self._action, str(e))
 
 
+from PyQt6.QtCore import QAbstractNativeEventFilter as _QAbstractNativeEventFilter
+
+
+class _WtsSessionEventFilter(_QAbstractNativeEventFilter):
+    """原生事件过滤器：捕获 WM_WTSSESSION_CHANGE（锁屏/解锁即时通知）。
+
+    配合 WTSRegisterSessionNotification 使用，弥补 10 秒轮询
+    可能漏掉短锁屏/短 UAC 安全桌面切换的缺口。
+    """
+
+    WM_WTSSESSION_CHANGE = 0x02B1
+    WTS_SESSION_LOCK = 0x7
+    WTS_SESSION_UNLOCK = 0x8
+
+    def __init__(self, controller):
+        super().__init__()
+        self._controller = controller
+
+    def nativeEventFilter(self, eventType, message):
+        try:
+            if eventType == b'windows_generic_MSG':
+                import ctypes
+                from ctypes import wintypes
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == self.WM_WTSSESSION_CHANGE:
+                    if msg.wParam == self.WTS_SESSION_LOCK:
+                        self._controller._on_wts_session_lock()
+                    elif msg.wParam == self.WTS_SESSION_UNLOCK:
+                        self._controller._on_wts_session_unlock()
+        except Exception:
+            pass
+        return False, 0
+
+
 class MainController(QObject):
     """主控制器"""
 
@@ -3447,6 +3498,9 @@ class MainController(QObject):
         self._system_health_timer = QTimer()
         self._system_health_timer.timeout.connect(self._on_system_health_check)
         self._system_health_timer.start(10000)
+
+        # WTS 会话通知：锁屏/解锁即时感知（10 秒轮询保留作兜底）
+        self._setup_session_notification()
 
         self._connect_signals(); _lap("connect_signals")
         self._check_config(); _lap("check_config")
@@ -3579,6 +3633,13 @@ class MainController(QObject):
         gap = current_time - self._last_health_check_time
         self._last_health_check_time = current_time
 
+        # 轻量检查：热键监听线程死亡（回调异常等）时立即重建，开销极小。
+        # 钩子被静默卸载但线程仍活着的情况由 HotkeyManager 的 5 分钟看门狗兜底。
+        try:
+            self._hotkey_manager.check_liveness()
+        except Exception:
+            pass
+
         # 场景1：检测系统休眠/睡眠恢复（定时器间隔远超预期）
         if gap > 120:  # 超过 2 分钟
             log_info(f"检测到系统从休眠恢复（间隔 {gap:.0f} 秒）")
@@ -3619,7 +3680,82 @@ class MainController(QObject):
         # 重建 pynput 热键监听器（stop + 新建 + start）
         # Windows 锁屏/休眠会静默卸载 WH_KEYBOARD_LL 钩子
         self._hotkey_retry_count = 0
-        self._hotkey_manager.reinstall_all()
+        if not self._hotkey_manager.reinstall_all():
+            log_error("会话恢复后重装热键监听器失败（5 分钟看门狗会继续重试）")
+
+    # ── WTS 会话通知（锁屏/解锁即时感知）──────────────────────
+    # 10 秒轮询可能漏掉两次轮询之间的短锁屏/短 UAC 安全桌面切换，
+    # 改用 WTSRegisterSessionNotification 接收 WM_WTSSESSION_CHANGE，
+    # 每次锁定/解锁都能即时触发钩子重装；轮询保留作兜底。
+
+    def _setup_session_notification(self):
+        """注册 WTS 会话通知（仅 Windows；失败时自动退回轮询兜底）"""
+        self._wts_registered = False
+        self._session_msg_window = None
+        self._session_native_filter = None
+        if sys.platform != 'win32':
+            return
+        try:
+            import ctypes
+            from PyQt6.QtCore import QAbstractNativeEventFilter
+
+            # 隐藏消息窗口：WTS 通知需要一个真实 HWND（无需可见）
+            win = QWidget()
+            win.setWindowTitle("QTranslatorSessionNotify")
+            hwnd = int(win.winId())
+            self._session_msg_window = win
+
+            wtsapi32 = ctypes.windll.wtsapi32
+            wtsapi32.WTSRegisterSessionNotification.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint32]
+            wtsapi32.WTSRegisterSessionNotification.restype = ctypes.c_int
+            # NOTIFY_FOR_THIS_SESSION = 1
+            ok = wtsapi32.WTSRegisterSessionNotification(hwnd, 1)
+            if not ok:
+                log_warning("WTS 会话通知注册失败，锁屏检测退回 10 秒轮询")
+                return
+
+            self._session_native_filter = _WtsSessionEventFilter(self)
+            QApplication.instance().installNativeEventFilter(self._session_native_filter)
+            self._wts_registered = True
+            log_debug("WTS 会话通知已注册（锁屏/解锁即时感知）")
+        except Exception as e:
+            log_warning(f"WTS 会话通知初始化失败，退回轮询检测: {e}")
+
+    def _on_wts_session_lock(self):
+        """WTS: 会话锁定（进入锁屏/安全桌面）"""
+        self._session_was_locked = True
+        log_debug("WTS: 会话已锁定")
+
+    def _on_wts_session_unlock(self):
+        """WTS: 会话解锁，延迟 2 秒待系统稳定后重装热键钩子"""
+        log_info("WTS: 检测到屏幕解锁，重新注册热键")
+        self._session_was_locked = False
+        QTimer.singleShot(2000, self._on_session_restored)
+
+    def _cleanup_session_notification(self):
+        """注销 WTS 会话通知并清理消息窗口"""
+        if getattr(self, '_wts_registered', False):
+            try:
+                import ctypes
+                hwnd = int(self._session_msg_window.winId())
+                ctypes.windll.wtsapi32.WTSUnregisterSessionNotification(hwnd)
+            except Exception:
+                pass
+            self._wts_registered = False
+        if getattr(self, '_session_native_filter', None) is not None:
+            try:
+                QApplication.instance().removeNativeEventFilter(self._session_native_filter)
+            except Exception:
+                pass
+            self._session_native_filter = None
+        if getattr(self, '_session_msg_window', None) is not None:
+            try:
+                self._session_msg_window.close()
+                self._session_msg_window.deleteLater()
+            except Exception:
+                pass
+            self._session_msg_window = None
 
     def _pre_render_windows(self):
         """预创建并预渲染所有窗口，消除首次显示延迟"""
@@ -3770,6 +3906,9 @@ class MainController(QObject):
     def stop(self):
         # 停止系统健康检查
         self._system_health_timer.stop()
+
+        # 注销 WTS 会话通知
+        self._cleanup_session_notification()
 
         self._selection_detector.stop()
         self._selection_detector.cleanup()

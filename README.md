@@ -5,156 +5,196 @@
 <h1 align="center">QTranslator</h1>
 
 <p align="center">
-  <strong>Your AI-powered translation companion — capture, translate, polish, converse. One tray app, infinite possibilities.</strong>
+  <strong>简体中文</strong> | <a href="./README.en.md">English</a>
 </p>
 
 <p align="center">
-  <a href="./README.zh-CN.md">简体中文</a>
+  <strong>一个安静待在托盘里的 AI 翻译工作台 —— 划词即译、截图即读、双击即查、润色即改。</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" />
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platform" />
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white" alt="Platform" />
   <img src="https://img.shields.io/badge/python-3.13+-3776AB?logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/UI-PyQt6-41CD52?logo=qt&logoColor=white" alt="PyQt6" />
 </p>
 
 ---
 
-**QTranslator** is a desktop AI assistant that seamlessly integrates modern LLM capabilities into your daily workflow. Select text anywhere, get instant translations with streaming output, polish your writing with diff highlighting, manage vocabulary, and chat with AI — all without leaving your current window.
+大多数翻译工具的工作流是：**复制 → 切窗口 → 粘贴 → 等结果 → 切回来**。
 
-Built for researchers, content creators, language learners, and power users who demand **professional-grade tools** without the friction of context switching.
+QTranslator 的工作流是：**选中，然后继续干你的事。**
+
+- 📄 读论文遇到生词？**双击它**——音标、释义、形态变化、速记直接浮在屏幕上，不用打开任何词典网站；
+- 🖼️ 报错弹窗、扫描版 PDF、生肉截图里的外文？**框一下截图**——多模态大模型直接把图里的字"读"出来，顺手译好；
+- ✍️ 英文邮件拿不准措辞？**一键润色**——改动处红绿分明，改了哪儿、怎么改的，一眼看清；
+- ⭐ 查过的词点个星标，攒上一阵子，**AI 把它们编成一篇小故事**——原来复习生词可以不用死背。
+
+它不打断你的心流：你继续手头的事，它在需要的那一刻出现。
 
 <div align="center">
-  <img src="Animation.gif" alt="QTranslator demo" width="800" />
+  <img src="Animation.gif" alt="QTranslator 演示" width="800" />
 </div>
 
-## ✨ Why QTranslator?
+## ✨ 特色功能：和同类工具不一样的地方
 
-| Dimension | Experience |
-|-----------|------------|
-| **Flow** | Global hotkeys + smart selection detection + hover button — fewer context switches than a browser tab |
-| **Intelligence** | OpenAI-compatible APIs, streaming replies, phrase-level diff highlighting, AI chat with Skills & MCP tools |
-| **Learning** | Vocabulary management, story generation, word cards with phonetics & examples — turn translations into retention |
-| **Control** | Offline or Edge TTS; local or remote language detection; customizable themes, hotkeys, and behaviors |
+| 常见翻译工具 | QTranslator |
+|---|---|
+| 图片先走传统 OCR，再翻译，两步割裂 | **多模态大模型直接"读图"**，识别后可继续翻译 / 润色 / 总结 |
+| 查词要切到词典网站或 App | **屏幕上任意英文单词双击即查**，卡片带音标、释义、速记 |
+| 生词本是个越攒越不想看的"死"列表 | 收藏词**自动编成短文**，在阅读中复习，还能朗读 |
+| 润色只给一个结果，改了哪儿全靠猜 | **词 / 短语级差异高亮**，浅红删、浅绿增，改动一目了然 |
 
-##  Features
+### 🖼️ 大模型识图翻译 —— 截图即读，不是传统 OCR
 
-### Core Translation
+识别引擎不是传统 OCR，而是**多模态大模型**（OpenAI 兼容的 vision API）：把整张图交给模型"阅读"，提取文字后自动接上翻译 / 润色 / 总结流水线。
 
-- **Hover Translate** — Select text, click the translate button, get **streaming** results instantly
-- **Selection Translate** — Global shortcut (`Ctrl+Shift+T` by default) captures selection and opens a popup; perfect for **Excel, PowerPoint** where hover button is suppressed
-- **Translator Window** — Standalone window for longer texts; supports Chinese, English, Japanese, Korean, and more
-- **Polish** — Improve wording with optional **phrase-level diff** (soft red removals / soft green additions)
-- **Summarize** — Generate structured summaries for long inputs
-- **Image Recognition** — Screenshot or paste an image into the source box; the text is OCR'd first, then translated / polished / summarized
-- **Selection Writing** — Translate and replace in place; optional **keep original** below the result
+- **两种入口**：翻译窗口原文框右下角「截图」按钮框选屏幕区域（回车 / 双击 / ✓ 确认，Esc 取消）；或直接 `Ctrl+V` 粘贴剪贴板里的图片
+- **识图模型可独立配置**：翻译用主力模型，识图用便宜的视觉模型（如 `qwen-vl-plus`），互不干扰；也可勾选「与翻译模型相同」一键共用
+- 报错截图、扫描文档、幻灯片照片、路牌菜单……凡是"字在图里"的场景，框一下就行
 
-### AI Chat
+### 📇 单词卡片 —— 整个屏幕都是你的词典
 
-- **Multi-session Chat** — Independent chat window with session management (create, rename, delete)
-- **Streaming Output** — Real-time token-by-token responses
-- **Skills** — Inject specialized capabilities via top selector
-- **MCP Tools** — Enable configured MCP tools for extended functionality
-- **Rewind** — Click ↵ on any message (or right-click → rewind) to discard subsequent conversation and restart from that point
-- **Clear Context** — Let AI forget previous conversation with one click
-- **Independent API** — Share translation API config or set separate credentials for chat
+开启「划词查词（应用外）」后，**在桌面任何地方**——浏览器、PDF、Word、代码注释——双击选中一个英文单词，卡片即刻浮现：
 
-### Vocabulary & Learning
+- **音标、释义、形态变化、速记**，一卡看全
+- ⭐ 一键收进生词本，🔊 即时朗读发音
+- 点卡片外任意位置关闭；查询中双击新单词直接切换，查词如翻页
+- 应用内（原文框 / 译文框）同样支持，可分别开关
 
-- **Word Cards** — Double-click any English word (in-app or system-wide) to see phonetics, definitions, forms, mnemonics; supports favorites and TTS
-- **Starred Entries** — Save source + translation from result pane (validated against current input)
-- **Vocabulary Hub** — Browse, search, delete, export JSON, TTS from tray menu
-- **Vocabulary Stories** — Up to **50** starred terms (by review count) → generate short passages (~160 words) by genre, streaming output
+### ⭐ 单词收藏 + 词汇短文 —— 让生词本"活"过来
 
-### Quality of Life
+- 译文区点一下**星标**，「原文 + 译文」配对收藏
+- 托盘打开**收藏窗口**：浏览、搜索、双击回译、删除、导出 JSON、逐词朗读
+- 真正的杀手锏是**词汇短文**：选一种体裁（小故事 / 简报 / 歌词 / 诗……），AI 按复习次数挑出最多 **50** 个收藏词，织成一篇约 **160 词**的英语短文，流式生成、可朗读——**你攒下的每个词，都会在一篇为你定制的文章里再次与你见面**
 
-- **Translation History** — Persistent history for review and management
-- **Language Detection** — Fixed direction (Chinese→English, others→Chinese); engines: Baidu / Google / Bing (online with **local fallback**) or **local only**
-- **TTS** — System offline or **Edge online** (`edge-tts`, falls back to system)
-- **Word Detail** — Definitions, phonetics, examples for word-level queries
-- **Theming** — Dark / light + accent themes (ocean, forest, purple, warm orange, rose, mint, custom)
-- **Hotkeys** — Wake window, writing, selection translate — all **rebindable**
-- **Window Behavior** — Optional fixed height, remember position
-- **Default Action** — Clicking Translate / Polish / Summarize sets the **default** for **Enter**
-- **Launch at Login** — Optional autostart
-- **Selection Blacklist** — Exclude specific apps from hover button to avoid conflicts with built-in toolbars
-- **Update Check** — Auto-detect new versions with title bar notification; disable in settings
+### ✍️ 润色差异高亮 —— 看见 AI 改了哪儿
 
-## 🎯 Quick Start
+开启「显示润色差异」后，原文与润色结果做**词 / 短语级比对**：浅红 = 删除 / 替换前，浅绿 = 新增 / 替换后。不只是拿到一个更好的版本，更能看清好在哪里——顺手就是写作课。
 
-1. **Tray → Settings** — configure **API Key**, **Base URL**, and **Model** (OpenAI-compatible)
-2. Select text in any app, or open the **translator window** from tray
-3. Prefer **Selection Translate** (`Ctrl+Shift+T`) in Office apps when hover button is suppressed
+## 🧰 更多能力
 
-##  Usage Guide
+- **划词工具栏**（默认）：选中文本弹出悬浮工具栏，翻译 / 润色 / 总结 / AI对话 一键直达，流式输出；可切换经典图标按钮模式，托盘「启用划词」一键总开关
+- **选中翻译**（默认 ``Ctrl+` ``）：主动取词弹窗，专治 Excel / PowerPoint 等不显示划词工具栏的场景
+- **自定义功能**：`actions/` 目录放 `.py` 扩展即成工具栏按钮，`run(text)` 结果显示在 AI 对话窗口，热加载即时生效
+- **划词写作**（`Ctrl+I`）：译文直接替换原文，可选保留原文、逐字动画输入、换行键可选
+- **AI 对话**（`Ctrl+Shift+P`）：多会话、流式输出、Skills 专项能力、MCP 工具、消息回退 ↵、一键清空上下文、上下文超长自动摘要压缩、可用独立 API
+- **总结**：长文本一键结构化摘要
+- **翻译历史**：持久化保存，支持搜索、复制、朗读、导出 JSON、清空
+- **朗读 (TTS)**：Edge 在线 / 系统离线，失败自动回退；Edge 音色 / 语速 / 音量可调
+- **语种检测**：百度 / Google / Bing 联网检测（失败回退本地），或纯本地
+- **多主题**：深色 / 浅色 + 海洋、森林、紫色、暖橙、玫瑰、薄荷、自定义
+- **界面语言与字体**：跟随系统 / 中文 / English 即时切换，界面字体大小可调
+- **提醒**：间隔 / 一次性 / 每日 / 每周 / 每月，到点悬浮窗提醒
+- **划词黑名单**：指定程序不显示划词工具栏，避免与自带浮动工具栏冲突，支持手动管理
+- **开机自启**：换 exe 位置后启动路径自动修复；**更新检查**：新版本标题栏提示
+- **窗口行为**：固定高度 / 固定大小 / 记忆位置 / 始终置顶；**快捷键全可自定义**
 
-### First Run
+## 🎯 快速开始
 
-1. Right-click tray icon → **Settings**
-2. Configure **API Key**, **Base URL**, and **Model**
-3. Save — you're ready
+1. 托盘 → **设置**，配置 **API Key**、**Base URL**、**Model**（兼容 OpenAI 格式）
+2. 在任意应用选中文本，或从托盘打开**翻译窗口**
+3. Office 等场景若不见划词工具栏，请用**选中翻译**快捷键（默认 ``Ctrl+` ``，Esc 下方那个键）
+4. 想用识图翻译：设置 → API 中配置**识图模型**（或勾选「识图模型与翻译模型相同」）
 
-### Hover vs Selection
+## 📖 使用说明
 
-In some apps (**Excel**, **PowerPoint**), the hover button is **disabled by default** to avoid conflicts with built-in selection UI. **Select text**, then press **Selection Translate** (`Ctrl+Shift+T`).
+### 首次使用
 
-If nothing is captured, try **Ctrl+C** first, or ensure focus is inside editable/readable content. Capture paths include editor hooks, UI Automation, `selection-hook`, and clipboard probing.
+1. 右键托盘图标 → **设置**
+2. 配置 API Key、Base URL、Model
+3. 如需识图翻译，在同一页配置识图模型（或勾选「识图模型与翻译模型相同」）
+4. 保存后即可使用
 
-### Image Recognition (Screenshot / Paste)
+### 划词工具栏与选中翻译
 
-Recognize text from an image, then translate, polish, or summarize it — two ways:
+选中文本后，默认在光标附近弹出**悬浮工具栏**：**翻译 / 润色 / 总结 / AI对话** 四个按钮一键直达（AI对话会预填选中文本），支持流式输出；工具栏不抢焦点，鼠标移开自动隐藏。可在 设置 → 划词工具栏 切换为「翻译图标按钮（经典模式）」；托盘右键「启用划词」可一键总开关。
 
-- **In-app screenshot**: Click the **screenshot** button in the bottom-right of the source box → drag to select a region → confirm with **Enter / double-click / ✓** (cancel with **Esc / ✗**) → the source box shows `[image]`
-- **Paste an image**: Copy an image first (screenshot to clipboard, or copy an image file), then **Ctrl+V** into the source box → shows `[image]`
+为减少与 **Excel、PowerPoint** 等自带划词 / 浮动工具栏的冲突，这些程序**默认不显示**划词工具栏。请先**选中**内容，再按**选中翻译**（默认 ``Ctrl+` ``，可在设置中修改）。
 
-Once the image is in the source box, click **Translate / Polish / Summarize** (or press **Enter**) — the app **OCR's the image first**, then runs the action.
+若未取到选区，可先 **Ctrl+C** 复制后再试，或确认焦点在可读 / 可编辑区域。取词路径包括：编辑器直读、UI Automation、`selection-hook` 主动查询，必要时剪贴板探测。
 
-### Word Cards
+### 识图翻译（截图 / 粘贴图片）
 
-- **In-app**: Settings → Translator Window → enable "Enable word lookup (in-app)", double-click single English word in source/target text
-- **System-wide**: Enable "Enable word lookup (system-wide)", double-click word anywhere on desktop (browser, documents, etc.)
-- Card shows phonetics, definitions, forms, mnemonics; supports favorites and TTS
-- Click outside card to close; double-click new word during lookup switches directly
+将图片中的文字识别出来，再执行翻译、润色或总结，两种方式：
 
-### AI Chat
+- **软件内截图**：点击翻译窗口原文框右下角「截图」按钮 → 拖动框选屏幕区域 → 回车 / 双击 / ✓ 确认（Esc / ✗ 取消）→ 原文框显示 `[图片]`
+- **直接粘贴图片**：先复制一张图片（截图到剪贴板，或复制图片文件），再在原文框 `Ctrl+V` 粘贴 → 显示 `[图片]`
 
-- **Entry**: Title bar "AI" button in translator window, or tray → AI Chat
-- **Sessions**: Left sidebar supports create, rename, delete; conversations saved locally
-- **Skills**: Top selector injects specialized capabilities
-- **MCP**: Enable configured MCP tools
-- **Rewind**: Hover message → click ↵ (or right-click → rewind) to discard subsequent conversation
-- **Clear Context**: Button to let AI forget previous conversation
-- **API**: Settings → AI Chat → uncheck "Share API config with translation" for separate credentials
+图片进入原文框后，点击「翻译」「润色」或「总结」（或按 Enter），程序会**先调用多模态大模型识别图中文字**，再执行对应功能。
 
-### Vocabulary & Stories
+**识图模型配置**：设置 → API → 识图模型。可勾选「识图模型与翻译模型相同」共用配置；取消勾选后可单独填写识图的 Base URL、API Key 与 Model（例如 `qwen-vl-plus`）。
 
-**Vocabulary**: After translating, tap the **star** in result pane. Open **Vocabulary** from tray.
+### 单词卡片
 
-**Stories**: Pick genre → **Generate story** — up to 50 terms prioritized by review count; streaming output; optional **stop** and **read aloud**.
+- **应用内**：设置 → 翻译窗口设置 → 勾选「启用划词查词（应用内）」，在原文框或译文框中双击选中单个英文单词
+- **应用外**：勾选「启用划词查词（应用外）」后，在桌面任意位置（浏览器、文档等）双击选中单词
+- 卡片显示音标、释义、形态变化、速记；⭐ 收藏、🔊 朗读
+- 点击卡片外任意位置关闭；查询中双击新单词会直接切换为新单词的卡片
 
-### Selection Blacklist
+### AI 对话
 
-- Blacklisted apps won't show hover button (avoids conflicts with Excel, PowerPoint built-in toolbars)
-- Settings → Selection Blacklist: left = active blacklist (click → to remove), right = removed items (click ← to re-add)
-- Manual entry: type process name directly
+- **入口**：翻译窗口标题栏「AI」按钮、托盘 → AI 对话，或快捷键 `Ctrl+Shift+P`
+- **会话管理**：左侧会话列表支持新建、重命名、删除，对话内容与上下文保存在本地
+- **Skills**：顶部选择 Skill 注入专项能力；设置 → 划词工具栏 →「打开技能目录」可自行添加（`skills/技能名/SKILL.md`）
+- **MCP**：勾选启用已配置的 MCP 工具；「打开 MCP 配置」编辑服务器配置，自动重连
+- **上下文管理**：可设模型上下文长度（「测试连接」通过后自动探测）；历史不限条数，超约 70% 窗口自动把较早对话压缩为摘要
+- **回退**：悬停某条消息，点击气泡右下角 ↵（或右键 → 回退到这条消息），丢弃之后的对话并从该句重新开始
+- **清空上下文**：一键让 AI 忘记之前的对话
+- **API 配置**：设置 → AI 对话中可取消「与翻译共用 API 配置」单独配置模型
 
-### Translator Window Shortcuts
+### 单词收藏与词汇短文
 
-| Action | Default |
-|--------|---------|
-| Wake translator window | `Ctrl+O` |
-| Selection translate | `Ctrl+Shift+T` |
-| Selection writing | `Ctrl+I` |
-| Close | `Esc` |
-| Run default action | `Enter` |
-| New line | `Shift+Enter` |
+**单词收藏**：翻译完成后点击译文区右下角**星标**；托盘打开**单词收藏**集中管理（浏览、搜索、双击回译、删除、导出 JSON、朗读）。
 
-Customize under **Settings → Hotkeys**.
+**词汇短文**：在收藏窗口下方选择体裁 → **生成短文**；按复习次数优先选取最多 50 条收藏词，生成约 160 词英语短文；生成中可**停止**，可用播放按钮朗读（依赖 TTS 设置）。
 
-## ⚙️ Configuration
+### 划词黑名单
 
-Configuration file **`config.yaml`** lives in app data directory (**Windows**: `%LOCALAPPDATA%\QTranslator`).
+- 黑名单中的程序不显示划词工具栏（避免与 Excel、PowerPoint 等自带浮动工具栏冲突），可改用「选中翻译」快捷键
+- 设置 → 划词黑名单：左侧为生效中的黑名单，点「→」移出；右侧为已移出的条目，点「←」重新加入
+- 支持手动添加：直接输入进程名（如 `EXCEL.EXE`，可在任务管理器「详细信息」页查看）
+
+### 自定义功能扩展
+
+设置 → 划词工具栏 →「打开自定义功能目录」，在 `actions/` 目录放 `.py` 文件，每个文件即一个工具栏按钮：
+
+```python
+ACTION_NAME = "解释代码"   # 可选，缺省用文件名
+ACTION_ICON = "🧩"         # 可选，按钮前缀图标
+
+def run(text):
+    # text 为当前选中的文本，返回值显示在 AI 对话窗口
+    return "..."
+```
+
+在设置中勾选后显示按钮；文件每次弹出工具栏时重新加载，改完即时生效。
+
+### 提醒
+
+托盘 → **提醒**：循环（每隔 N 分钟）/ 指定时间 / 每天 / 每周 / 每月五种模式，预置喝水、久坐、护眼内容，也可自定义；每条可单独开关、编辑、删除，到点屏幕右下角悬浮窗提示。
+
+### 界面语言与字体
+
+设置 → 外观设置 → 界面语言：跟随系统 / 中文 / English，即时生效；设置 → 字体设置可调界面字体大小。
+
+### 快捷键一览
+
+| 功能 | 默认快捷键 |
+|------|------------|
+| 唤醒翻译窗口 | `Ctrl+O` |
+| 选中翻译 | ``Ctrl+` `` |
+| 划词写作 | `Ctrl+I` |
+| AI 对话 | `Ctrl+Shift+P` |
+| 关闭窗口 | `Esc` |
+| 执行当前默认功能 | `Enter` |
+| 换行 | `Shift+Enter` |
+
+以上全局快捷键均在**设置 → 快捷键**中可自定义。
+
+## ⚙️ 配置说明
+
+配置文件 **`config.yaml`** 位于应用数据目录（**Windows**：`%LOCALAPPDATA%\QTranslator`）。
 
 ```yaml
 translator:
@@ -163,6 +203,13 @@ translator:
   base_url: "https://api.openai.com/v1"
   timeout: 60
   no_proxy: ""
+
+vision:                      # 识图翻译（多模态大模型）
+  use_shared_model: false    # true = 与翻译共用 URL/Key/模型
+  api_key: ""
+  base_url: ""
+  model: "qwen-vl-plus"
+  timeout: 60
 
 language_detection:
   engine: "baidu"   # baidu | google | bing | local
@@ -178,7 +225,8 @@ font:
 hotkey:
   translator_window: "Ctrl+O"
   writing: "Ctrl+I"
-  selection_translate: "Ctrl+Shift+T"
+  selection_translate: "Ctrl+`"
+  ai_chat: "Ctrl+Shift+P"
 
 tts:
   provider: "edge"
@@ -198,32 +246,32 @@ startup:
   auto_start: false
 ```
 
-## 🏗️ Architecture
+## 🏗️ 技术架构
 
-| Layer | Technology |
-|-------|------------|
-| UI | PyQt6, borderless layouts, rich theming |
-| Translation | OpenAI SDK-compatible endpoints, SSE streaming |
-| Selection | `selection-hook` (Node native) + automation / clipboard pipeline |
-| Global shortcuts | `pynput` `GlobalHotKeys` |
-| TTS | pyttsx3 / `edge-tts` |
-| Language ID | Remote APIs + `langdetect` fallback |
+| 模块 | 技术栈 |
+|------|--------|
+| 界面 | PyQt6（无边框、主题系统） |
+| 翻译 / 识图 | OpenAI 兼容 API，SSE 流式输出；识图走多模态 vision 接口 |
+| 文本捕获 | selection-hook（Node 原生）+ UI Automation / 剪贴板管道 |
+| 全局热键 | pynput 低级键盘钩子（精确组合匹配，防误触） |
+| 朗读 | 系统语音（SAPI/pyttsx3）或 Edge TTS |
+| 语种检测 | 百度/Google/Bing + **langdetect** 回退，或仅本地 |
 
-## 📁 Project Layout
+## 📁 目录结构
 
 ```
 QTranslator/
-├── run.py                   # Convenience launcher
-├── build.py                  # Freeze / package
+├── build.py / build.bat        # 打包构建
 ├── requirements.txt
 ├── src/
-│   ├── main.py
+│   ├── main.py                 # 入口：托盘、设置、全局调度
 │   ├── config.py
 │   ├── core/
-│   │   ├── translator.py
+│   │   ├── translator.py       # 翻译 / 识图 / 润色 / 总结
 │   │   ├── writing.py
 │   │   ├── text_capture.py
-│   │   ── selection_detector.py
+│   │   ├── selection_detector.py
+│   │   └── reminder.py
 │   ├── utils/
 │   │   ├── theme.py
 │   │   ├── history.py
@@ -235,48 +283,49 @@ QTranslator/
 │       ├── translate_button.py
 │       ├── translator_window.py
 │       ├── chat_window.py
-│       ├── word_popup.py
+│       ├── word_popup.py       # 单词卡片
 │       ├── history_window.py
 │       ├── vocabulary_window.py
-│       ├── help_window.py
-│       └── splash_screen.py
+│       └── …
 ├── native/
-│   └── selection-service.js
-── assets/
+│   └── selection-service.js    # selection-hook 服务
+├── scripts/
+└── assets/
 ```
 
-## 🛠️ Development
+## 🛠️ 开发与构建
 
-**Requirements**: Python **3.13+**, Node.js (for selection-hook wiring).
+**环境要求**：Python **3.13+**、Node.js（用于 selection-hook）。
 
 ```bash
 pip install -r requirements.txt
 cd native && npm install
-python run.py
+python src/main.py
 ```
 
-**Portable build**
+**构建可执行文件**
 
 ```bash
 python build.py
 ```
 
-Artifacts under **`dist/`**.
+输出位于 **`dist/`** 目录。
 
-## ⚠️ Disclaimer
+## ⚠️ 注意事项
 
-- You **must supply** valid API credentials; usage is billed by your provider where applicable
-- Streaming polish, summaries, vocabulary stories, and AI chat **consume** your configured quota
-- **Online** language detection may transmit short snippets
-- **Edge TTS** needs network unless you rely on **system** voice
-- Outputs are machine-generated — verify critical content
+- 使用前请确认 **API Key、Base URL、Model** 配置正确；识图翻译需额外配置识图模型（或勾选共用）
+- 流式润色、总结、词汇短文、AI 对话、识图等均消耗已配置的 **LLM** 用量
+- **联网语种检测**会外传短文本；如需更高隐私可改为 **local**
+- **Edge 朗读**需网络；异常时可升级 `edge-tts` 或改用系统语音
+- 翻译与生成内容仅供参考，重要信息请人工核实
+- Excel、PowerPoint 等若不见划词工具栏，请使用**选中翻译**快捷键
 
-## 📄 License
+## 📄 开源协议
 
 MIT License
 
 ---
 
 <p align="center">
-  If QTranslator saves you a context switch, consider starring the repo and sharing feedback.
+  若 QTranslator 帮你少切换一次窗口，欢迎点个 Star ⭐，或顺手提一则 Issue / PR。
 </p>

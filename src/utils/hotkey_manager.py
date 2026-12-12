@@ -10,14 +10,15 @@
 - 写作热键
 - 选中内容翻译热键（Excel/PPT 等场景）
 """
+import sys
 import threading
 from typing import Optional, Callable, Dict
-from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot, Qt, QMetaObject
+from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot, Qt, QMetaObject, QTimer
 
 try:
-    from ..utils.logger import log_info, log_error, log_debug
+    from ..utils.logger import log_info, log_error, log_debug, log_warning
 except ImportError:
-    from src.utils.logger import log_info, log_error, log_debug
+    from src.utils.logger import log_info, log_error, log_debug, log_warning
 
 
 # Qt 格式 -> pynput 格式的修饰键/特殊键映射
@@ -98,11 +99,24 @@ class ExactGlobalHotKeys:
     注册组合做全集合相等比较，避免多修饰键误触。
     """
 
+    # Windows 修饰键虚拟键码（canonical 归一化后的 Key -> 用于查询物理状态的 VK）
+    # VK_CONTROL/VK_SHIFT/VK_MENU 会同时反映左右两侧按键的状态
+    _MODIFIER_VKS = None  # 延迟初始化（依赖 pynput.keyboard.Key）
+
     def __init__(self, hotkeys: Dict[str, Callable], *args, **kwargs):
-        from pynput.keyboard import HotKey, Listener
+        from pynput.keyboard import HotKey, Listener, Key
 
         self._pressed = set()
         self._combos = []
+        self._last_event_time = 0.0  # 最近一次按键事件时间（monotonic）
+        if ExactGlobalHotKeys._MODIFIER_VKS is None:
+            ExactGlobalHotKeys._MODIFIER_VKS = {
+                Key.ctrl: (0x11,),        # VK_CONTROL
+                Key.shift: (0x10,),       # VK_SHIFT
+                Key.alt: (0x12,),         # VK_MENU
+                Key.alt_gr: (0xA5,),      # VK_RMENU
+                Key.cmd: (0x5B, 0x5C),    # VK_LWIN / VK_RWIN
+            }
         self._listener = Listener(
             on_press=self._on_press,
             on_release=self._on_release,
@@ -126,11 +140,50 @@ class ExactGlobalHotKeys:
             self._listener.stop()
         except Exception:
             pass
+        # 等待监听线程退出，确保旧钩子已卸载（重建时避免新旧钩子短暂重叠）。
+        # join 会把线程内被吞掉的异常重新抛出，这里捕获忽略（由看门狗负责记录）。
+        try:
+            self._listener.join(timeout=1.0)
+        except Exception:
+            pass
         self._pressed.clear()
+
+    def _resync_modifiers(self):
+        """用 GetAsyncKeyState 校准修饰键的物理状态。
+
+        钩子被系统短暂卸载、锁屏/UAC 安全桌面切换等场景可能漏掉修饰键的 keyup，
+        导致 _pressed 中残留"幽灵修饰键"，之后所有组合都永远匹配不上。
+        这里把物理上已松开的修饰键从集合中清除（只删不加，安全）。
+
+        仅在距上次按键事件超过 1 秒（静默期）后才校准：
+        幽灵修饰键都是长期残留，静默期后的首次按键必然能清掉；
+        而连续快速按键时事件处理可能滞后于物理状态，此时校准会误删
+        正在按下的修饰键，故跳过。
+        """
+        if sys.platform != 'win32' or not self._pressed:
+            return
+        import time as _time
+        now = _time.monotonic()
+        if now - self._last_event_time < 1.0:
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            for mod_key, vks in self._MODIFIER_VKS.items():
+                ck = self._listener.canonical(mod_key)
+                if ck in self._pressed:
+                    if not any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in vks):
+                        self._pressed.discard(ck)
+        except Exception:
+            pass
 
     def _on_press(self, key, injected):
         if injected:
             return
+        # 先用"上一次事件的时间"判断静默期并校准，再更新本次事件时间
+        self._resync_modifiers()
+        import time as _time
+        self._last_event_time = _time.monotonic()
         ck = self._listener.canonical(key)
         if ck in self._pressed:
             return
@@ -138,12 +191,18 @@ class ExactGlobalHotKeys:
         current = frozenset(self._pressed)
         for combo_keys, callback in self._combos:
             if current == combo_keys:
-                callback()
+                try:
+                    callback()
+                except Exception:
+                    # 回调异常不能向上抛：pynput 会因此静默停掉整个监听线程
+                    pass
                 return
 
     def _on_release(self, key, injected):
         if injected:
             return
+        import time as _time
+        self._last_event_time = _time.monotonic()
         ck = self._listener.canonical(key)
         self._pressed.discard(ck)
 
@@ -157,12 +216,22 @@ class HotkeyManager(QObject):
     selection_translate_hotkey_triggered = pyqtSignal()  # 选中内容翻译热键（主动取词）
     ai_chat_hotkey_triggered = pyqtSignal()  # AI 对话窗口热键触发信号
 
+    # 看门狗周期：无条件重建监听器。
+    # Windows 可能在无任何锁屏/休眠事件的情况下静默卸载 WH_KEYBOARD_LL 钩子
+    # （回调超时、系统长时间高负载等），此时监听线程仍活着、不报任何错误，
+    # 只有定期重装钩子才能兜底恢复。
+    WATCHDOG_INTERVAL_MS = 5 * 60 * 1000
+
     def __init__(self):
         super().__init__()
         self._hotkeys: Dict[str, str] = {}  # hotkey_name -> hotkey_string (Qt 格式)
         self._listener = None  # pynput GlobalHotKeys 实例
         self._is_listening = False
         self._restart_lock = threading.Lock()
+        # 看门狗定时器（本对象在主线程创建，定时器也在主线程触发）
+        self._watchdog_timer = QTimer(self)
+        self._watchdog_timer.timeout.connect(self._on_watchdog)
+        self._watchdog_timer.start(self.WATCHDOG_INTERVAL_MS)
 
     def register_hotkey(self, hotkey: str, callback: Callable = None, name: str = "translator_window") -> bool:
         """注册全局热键
@@ -202,14 +271,64 @@ class HotkeyManager(QObject):
 
         self._rebuild_listener()
 
-    def reinstall_all(self):
-        """重建热键监听器（用于锁屏恢复等场景）
+    def reinstall_all(self) -> bool:
+        """重建热键监听器（用于锁屏恢复、保存设置等场景）
 
         pynput 的 GlobalHotKeys 基于 WH_KEYBOARD_LL 钩子，
         Windows 锁屏时钩子可能被系统卸载。
         只需 stop + 新建 + start 即可恢复，无需任何内部状态 hack。
+
+        Returns:
+            bool: 是否成功重建
         """
-        self._rebuild_listener()
+        return self._rebuild_listener()
+
+    def check_liveness(self):
+        """轻量存活检查（供外部高频健康定时器调用，开销极小）。
+
+        监听线程死亡（回调异常等）时立即重建；
+        钩子被静默卸载但线程仍活着的情况由 5 分钟看门狗无条件重建兜底。
+        """
+        if not self._hotkeys:
+            return
+        if self._listener is None:
+            if self._is_listening:
+                log_error("热键监听器实例丢失，立即重建")
+                self._rebuild_listener()
+            return
+        inner = getattr(self._listener, '_listener', None)
+        try:
+            alive = inner is None or inner.is_alive()
+        except Exception:
+            alive = True
+        if not alive:
+            self._log_dead_listener_thread()
+            log_error("热键监听线程已退出，立即重建")
+            self._rebuild_listener()
+
+    def _log_dead_listener_thread(self):
+        """监听线程已退出时，取出被 pynput 吞掉的异常并记录。
+
+        pynput 把线程内异常存在内部队列里，只有 join() 才会重新抛出；
+        此前从不调用 join()，导致线程死掉后无任何日志可查。
+        """
+        inner = getattr(self._listener, '_listener', None)
+        if inner is None:
+            return
+        try:
+            inner.join(timeout=0)
+        except Exception as e:
+            log_error(f"热键监听线程退出异常: {e}")
+
+    def _on_watchdog(self):
+        """看门狗（每 5 分钟）：无条件重建监听器，兜底恢复被静默卸载的钩子。"""
+        if not self._hotkeys:
+            return
+        self._log_dead_listener_thread()
+        if self._rebuild_listener():
+            log_debug("热键看门狗：监听器已定期重建")
+        else:
+            log_error("热键看门狗：监听器重建失败")
 
     def _rebuild_listener(self) -> bool:
         """重建 GlobalHotKeys 监听器（核心方法）
@@ -221,6 +340,7 @@ class HotkeyManager(QObject):
             bool: 是否成功构建并启动
         """
         if not self._restart_lock.acquire(blocking=False):
+            log_warning("热键监听器重建已在进行中，跳过本次请求")
             return False  # 已有重建在进行中
 
         try:
@@ -366,6 +486,7 @@ class HotkeyManager(QObject):
 
     def stop(self):
         """停止热键监听"""
+        self._watchdog_timer.stop()
         if self._listener is not None:
             try:
                 self._listener.stop()

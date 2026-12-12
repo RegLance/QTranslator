@@ -15,9 +15,14 @@ except ImportError:
 import math
 from pathlib import Path
 from typing import Optional, Tuple
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint, QSize
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPoint, QSize, QEasingCurve
 from PyQt6.QtGui import QCursor, QImage
 from PyQt6.QtWidgets import QApplication
+
+try:
+    from .anim_clock import animate_float, stop_driver
+except ImportError:
+    from src.ui.anim_clock import animate_float, stop_driver
 
 # 按钮基础尺寸（逻辑像素，100% DPI 下的大小）
 # Windows 分支会按实际 DPI 缩放到物理像素再绘制。
@@ -30,10 +35,14 @@ HIDE_DISTANCE_THRESHOLD = 50
 CLICK_ANIM_BOUNCE_MS = 200          # 弹跳阶段时长（毫秒）
 CLICK_ANIM_FADE_MS = 150            # 渐隐阶段时长（毫秒）
 CLICK_ANIM_DURATION_MS = CLICK_ANIM_BOUNCE_MS + CLICK_ANIM_FADE_MS
-CLICK_ANIM_FRAME_MS = 16            # 每帧间隔（约60fps）
-CLICK_ANIM_FRAMES = CLICK_ANIM_DURATION_MS // CLICK_ANIM_FRAME_MS
 CLICK_ANIM_BOUNCE_HEIGHT = 10      # 弹跳高度（逻辑像素）
 CLICK_ANIM_BOUNCE_RATIO = CLICK_ANIM_BOUNCE_MS / CLICK_ANIM_DURATION_MS  # 弹跳阶段占比
+
+# 入场动画（淡入 + 轻微上浮）。分层窗口不吃 windowOpacity，
+# 只能每帧 UpdateLayeredWindow 改 alpha/位置，故走全局高帧率时钟 animate_float。
+ENTRANCE_MS = 110                   # 入场时长（毫秒）
+ENTRANCE_RISE = 4                   # 上浮距离（逻辑像素）
+ENTRANCE_START_ALPHA = 0.35         # 起始不透明度
 
 
 # ============================================================================
@@ -296,11 +305,10 @@ class TranslateButton(QObject):
         self._mouse_check_timer.setInterval(100)
         self._mouse_check_timer.timeout.connect(self._check_mouse_distance)
 
-        # 点击动画
-        self._click_anim_step: int = 0
-        self._click_anim_timer = QTimer()
-        self._click_anim_timer.setInterval(CLICK_ANIM_FRAME_MS)
-        self._click_anim_timer.timeout.connect(self._on_click_anim_frame)
+        # 点击动画 / 入场动画（全局高帧率时钟驱动，见 anim_clock）
+        self._click_active: bool = False
+        self._click_driver = None
+        self._entrance_driver = None
 
     # ---- 窗口创建 ----
     def _create_native_window(self):
@@ -371,7 +379,7 @@ class TranslateButton(QObject):
     def _wndproc_handler(self, hwnd, msg, wparam, lparam):
         """分层窗口不收 WM_PAINT，只处理点击。"""
         if msg == _WM_LBUTTONDOWN:
-            if self._click_anim_timer.isActive():
+            if self._click_active:
                 return 0
             self.clicked.emit()
             self._start_click_animation()
@@ -420,7 +428,8 @@ class TranslateButton(QObject):
     def hide(self):
         self._auto_hide_timer.stop()
         self._mouse_check_timer.stop()
-        self._click_anim_timer.stop()
+        self._stop_click_animation()
+        self._stop_entrance()
         self._selected_text = ""
         self._visible = False
         _user32.ShowWindow(self.hwnd, _SW_HIDE)
@@ -431,8 +440,9 @@ class TranslateButton(QObject):
         """(cursor_phys_x, cursor_phys_y) 必须是物理像素。
         图标出现在鼠标右下方 +8 逻辑像素（按 DPI 缩放后的物理像素）。
         """
-        # 停止可能正在进行的点击动画，恢复原始位图
-        self._click_anim_timer.stop()
+        # 停止可能正在进行的点击/入场动画，恢复原始位图
+        self._stop_click_animation()
+        self._stop_entrance()
         if self._original_bgra and self._bits_ptr and self._bits_ptr.value:
             ctypes.memmove(self._bits_ptr, self._original_bgra, len(self._original_bgra))
 
@@ -458,29 +468,17 @@ class TranslateButton(QObject):
         except Exception:
             pass
 
+        was_visible = self._visible
         self._pos_x = new_x
         self._pos_y = new_y
         self._visible = True
         self._is_just_shown = True
 
-        pt_dst = _POINT(new_x, new_y)
-        sz = _SIZE(size, size)
-        pt_src = _POINT(0, 0)
-        blend = _BLENDFUNCTION(_AC_SRC_OVER, 0, 255, _AC_SRC_ALPHA)
-
-        hdc_screen = _user32.GetDC(None)
-        _user32.UpdateLayeredWindow(
-            ctypes.c_void_p(self.hwnd),
-            ctypes.c_void_p(hdc_screen),
-            ctypes.byref(pt_dst),
-            ctypes.byref(sz),
-            ctypes.c_void_p(self._hdc_mem),
-            ctypes.byref(pt_src),
-            0,
-            ctypes.byref(blend),
-            _ULW_ALPHA,
-        )
-        _user32.ReleaseDC(None, hdc_screen)
+        if was_visible:
+            # 已在显示中（换选区/换位置）：直接重定位，不重放入场
+            self._composite(255, new_x, new_y)
+        else:
+            self._play_entrance()
 
         _user32.ShowWindow(self.hwnd, _SW_SHOWNOACTIVATE)
         _user32.SetWindowPos(
@@ -520,64 +518,16 @@ class TranslateButton(QObject):
     def _reset_just_shown(self):
         self._is_just_shown = False
 
-    # ---- 点击动画（弹跳 + 渐隐）----
-    def _start_click_animation(self):
-        """启动点击动画：先弹跳向上再落回，然后渐隐消失。"""
-        if not self._bits_ptr or not self._bits_ptr.value:
-            QTimer.singleShot(100, self.hide)
+    # ---- 分层窗口合成（所有动画共用的唯一绘制入口）----
+    def _composite(self, alpha_byte: int, x: int, y: int):
+        """以指定不透明度/物理坐标提交一帧 UpdateLayeredWindow。"""
+        if not self.hwnd or not self._hdc_mem:
             return
-        self._mouse_check_timer.stop()
-        self._auto_hide_timer.stop()
-        self._click_anim_step = 0
-        self._anim_start_x = self._pos_x
-        self._anim_start_y = self._pos_y
-        self._click_anim_timer.start()
-
-    def _on_click_anim_frame(self):
-        """每一帧更新位置和透明度。
-
-        动画分两阶段：
-        - 弹跳阶段（0 ~ BOUNCE_RATIO）：图标向上弹起再落回原位
-        - 渐隐阶段（BOUNCE_RATIO ~ 1.0）：图标原地渐隐消失
-        """
-        self._click_anim_step += 1
-        if self._click_anim_step > CLICK_ANIM_FRAMES:
-            self._click_anim_timer.stop()
-            self.hide()
-            return
-
-        progress = self._click_anim_step / CLICK_ANIM_FRAMES
-
-        # 弹跳阶段：抛物线 Y 偏移（上弹后回落）
-        bounce_px = int(CLICK_ANIM_BOUNCE_HEIGHT * self._scale)
-        if progress <= CLICK_ANIM_BOUNCE_RATIO:
-            # 归一化弹跳进度 0~1
-            bp = progress / CLICK_ANIM_BOUNCE_RATIO
-            # 抛物线：4 * bp * (1 - bp) 在 bp=0.5 时达到峰值1
-            offset_y = int(bounce_px * 4 * bp * (1 - bp))
-            opacity = 1.0
-        else:
-            # 渐隐阶段：图标回到原位，透明度线性降为0
-            offset_y = 0
-            fp = (progress - CLICK_ANIM_BOUNCE_RATIO) / (1.0 - CLICK_ANIM_BOUNCE_RATIO)
-            opacity = 1.0 - fp
-
-        # 恢复原始位图数据
-        if self._original_bgra:
-            ctypes.memmove(self._bits_ptr, self._original_bgra, len(self._original_bgra))
-
-        new_x = self._anim_start_x
-        new_y = self._anim_start_y - offset_y
-        self._pos_x = new_x
-        self._pos_y = new_y
-
-        phys_size = self._phys_size
-        pt_dst = _POINT(new_x, new_y)
-        sz = _SIZE(phys_size, phys_size)
+        alpha_byte = max(0, min(255, int(alpha_byte)))
+        pt_dst = _POINT(int(x), int(y))
+        sz = _SIZE(self._phys_size, self._phys_size)
         pt_src = _POINT(0, 0)
-        alpha_byte = max(0, int(255 * opacity))
         blend = _BLENDFUNCTION(_AC_SRC_OVER, 0, alpha_byte, _AC_SRC_ALPHA)
-
         hdc_screen = _user32.GetDC(None)
         _user32.UpdateLayeredWindow(
             ctypes.c_void_p(self.hwnd),
@@ -591,6 +541,82 @@ class TranslateButton(QObject):
             _ULW_ALPHA,
         )
         _user32.ReleaseDC(None, hdc_screen)
+
+    # ---- 入场动画（淡入 + 上浮）----
+    def _play_entrance(self):
+        rise = ENTRANCE_RISE * self._scale
+        a0 = ENTRANCE_START_ALPHA
+
+        def _frame(t: float):
+            alpha = a0 + (1.0 - a0) * t
+            self._composite(255 * alpha, self._pos_x, self._pos_y + rise * (1.0 - t))
+
+        def _done():
+            self._entrance_driver = None
+            self._composite(255, self._pos_x, self._pos_y)
+
+        self._composite(255 * a0, self._pos_x, self._pos_y + rise)
+        self._entrance_driver = animate_float(
+            self, 0.0, 1.0, ENTRANCE_MS, _frame,
+            easing=QEasingCurve.Type.OutCubic, on_finished=_done)
+
+    def _stop_entrance(self):
+        if self._entrance_driver is not None:
+            stop_driver(self._entrance_driver)
+            self._entrance_driver = None
+
+    # ---- 点击动画（弹跳 + 渐隐）----
+    def _stop_click_animation(self):
+        self._click_active = False
+        if self._click_driver is not None:
+            stop_driver(self._click_driver)
+            self._click_driver = None
+
+    def _start_click_animation(self):
+        """启动点击动画：先弹跳向上再落回，然后渐隐消失。"""
+        if not self._bits_ptr or not self._bits_ptr.value:
+            QTimer.singleShot(100, self.hide)
+            return
+        self._stop_entrance()
+        self._mouse_check_timer.stop()
+        self._auto_hide_timer.stop()
+        self._anim_start_x = self._pos_x
+        self._anim_start_y = self._pos_y
+        self._click_active = True
+        self._click_driver = animate_float(
+            self, 0.0, 1.0, CLICK_ANIM_DURATION_MS, self._on_click_anim_frame,
+            easing=QEasingCurve.Type.Linear, on_finished=self._on_click_anim_finished)
+
+    def _on_click_anim_frame(self, progress: float):
+        """每一帧更新位置和透明度。
+
+        动画分两阶段：
+        - 弹跳阶段（0 ~ BOUNCE_RATIO）：图标向上弹起再落回原位
+        - 渐隐阶段（BOUNCE_RATIO ~ 1.0）：图标原地渐隐消失
+        """
+        bounce_px = CLICK_ANIM_BOUNCE_HEIGHT * self._scale
+        if progress <= CLICK_ANIM_BOUNCE_RATIO:
+            bp = progress / CLICK_ANIM_BOUNCE_RATIO
+            # 抛物线：4 * bp * (1 - bp) 在 bp=0.5 时达到峰值1
+            offset_y = bounce_px * 4 * bp * (1 - bp)
+            opacity = 1.0
+        else:
+            offset_y = 0
+            fp = (progress - CLICK_ANIM_BOUNCE_RATIO) / (1.0 - CLICK_ANIM_BOUNCE_RATIO)
+            opacity = 1.0 - fp
+
+        # 恢复原始位图数据（入场/上一帧可能改过 alpha 无关，位图本身不变）
+        if self._original_bgra:
+            ctypes.memmove(self._bits_ptr, self._original_bgra, len(self._original_bgra))
+
+        self._pos_x = self._anim_start_x
+        self._pos_y = self._anim_start_y - int(offset_y)
+        self._composite(255 * opacity, self._pos_x, self._pos_y)
+
+    def _on_click_anim_finished(self):
+        self._click_driver = None
+        self._click_active = False
+        self.hide()
 
     def __del__(self):
         try:

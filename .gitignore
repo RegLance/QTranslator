@@ -58,3 +58,5 @@ logs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+test_*.py

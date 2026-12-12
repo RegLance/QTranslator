@@ -391,24 +391,90 @@ def is_dark_theme() -> bool:
 
 
 # 常用样式模板
-def get_scrollbar_style(theme: Dict[str, Any]) -> str:
-    """获取滚动条样式"""
+def _with_alpha(color: str, alpha: float) -> str:
+    """把主题色转成带透明度的 rgba() 字符串（alpha 0.0~1.0）。
+
+    支持 #RGB / #RRGGBB / #RRGGBBAA 与 rgb()/rgba() 输入；
+    alpha>=1 时原样返回，保证既有调用零变化。
+    """
+    if alpha >= 1.0:
+        return color
+    alpha = max(0.0, min(1.0, float(alpha)))
+    c = (color or '').strip()
+    if c.startswith('#'):
+        h = c.lstrip('#')
+        if len(h) == 3:
+            h = ''.join(ch * 2 for ch in h)
+        if len(h) in (6, 8):
+            r = int(h[0:2], 16)
+            g = int(h[2:4], 16)
+            b = int(h[4:6], 16)
+            base_a = int(h[6:8], 16) / 255.0 if len(h) == 8 else 1.0
+            return f'rgba({r}, {g}, {b}, {base_a * alpha:.3f})'
+    if c.startswith('rgb'):
+        inner = c[c.index('(') + 1:c.rindex(')')]
+        parts = [p.strip() for p in inner.split(',')]
+        if len(parts) >= 3:
+            base_a = float(parts[3]) if len(parts) > 3 else 1.0
+            return f'rgba({parts[0]}, {parts[1]}, {parts[2]}, {base_a * alpha:.3f})'
+    return c
+
+
+def contrast_text_on(bg_color: str, white_min_ratio: float = 3.5) -> str:
+    """给定背景色，返回看得清的前景色（用于列表选中项等强调色底上的文字）。
+
+    规则：白字对比度达到 white_min_ratio 就保留白字（维持既有观感），
+    否则改用深色字。这样浅色/高亮强调色（薄荷绿 #10b981 白字仅 2.54:1、
+    暖橙 #f97316 仅 2.80:1）不会再出现「白字糊在浅底上」的问题，
+    而深蓝/玫红等本来就够深的强调色仍保持白字不变。
+
+    自定义主题的任意强调色同样适用。
+    """
+    bg = (bg_color or '').strip()
+    if not bg.startswith('#'):
+        return '#ffffff'
+    try:
+        lum = _luminance(bg)
+    except (ValueError, IndexError):
+        return '#ffffff'
+
+    def _ratio(l1: float, l2: float) -> float:
+        hi, lo = max(l1, l2), min(l1, l2)
+        return (hi + 0.05) / (lo + 0.05)
+
+    white_ratio = _ratio(1.0, lum)
+    if white_ratio >= white_min_ratio:
+        return '#ffffff'
+    dark = '#1a1a1a'
+    dark_ratio = _ratio(_luminance(dark), lum)
+    return dark if dark_ratio > white_ratio else '#ffffff'
+
+
+def get_scrollbar_style(theme: Dict[str, Any], alpha: float = 1.0) -> str:
+    """获取滚动条样式。
+
+    alpha: 整体透明度系数（0.0~1.0），用于滚动条淡入淡出；
+    默认 1.0 与历史行为完全一致。宽度占位始终 8px 不变。
+    """
+    sb_bg = _with_alpha(theme['scrollbar_bg'], alpha)
+    sb_handle = _with_alpha(theme['scrollbar_handle'], alpha)
+    sb_hover = _with_alpha(theme['scrollbar_hover'], alpha)
     return f"""
         QScrollBar:vertical {{
-            background-color: {theme['scrollbar_bg']};
+            background-color: {sb_bg};
             width: 8px;
             border-radius: 4px;
             border: none;
             margin: 0px;
         }}
         QScrollBar::handle:vertical {{
-            background-color: {theme['scrollbar_handle']};
+            background-color: {sb_handle};
             border-radius: 4px;
             min-height: 20px;
             border: none;
         }}
         QScrollBar::handle:vertical:hover {{
-            background-color: {theme['scrollbar_hover']};
+            background-color: {sb_hover};
         }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
             height: 0px;
@@ -420,20 +486,20 @@ def get_scrollbar_style(theme: Dict[str, Any]) -> str:
             border: none;
         }}
         QScrollBar:horizontal {{
-            background-color: {theme['scrollbar_bg']};
+            background-color: {sb_bg};
             height: 8px;
             border-radius: 4px;
             border: none;
             margin: 0px;
         }}
         QScrollBar::handle:horizontal {{
-            background-color: {theme['scrollbar_handle']};
+            background-color: {sb_handle};
             border-radius: 4px;
             min-width: 20px;
             border: none;
         }}
         QScrollBar::handle:horizontal:hover {{
-            background-color: {theme['scrollbar_hover']};
+            background-color: {sb_hover};
         }}
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
             width: 0px;
@@ -498,9 +564,9 @@ def get_list_style(theme: Dict[str, Any]) -> str:
         }}
         QListWidget::item:selected {{
             background-color: {theme['list_item_selected']};
-            color: #ffffff;
+            color: {contrast_text_on(theme['list_item_selected'])};
         }}
-        QListWidget::item:hover {{
+        QListWidget::item:hover:!selected {{
             background-color: {theme['list_item_hover']};
         }}
         {get_scrollbar_style(theme)}

@@ -154,7 +154,11 @@ class SelectionToolbar(QWidget):
                 widget.deleteLater()
 
     def _make_button(self, text: str, slot) -> QPushButton:
-        btn = QPushButton(text)
+        try:
+            from .animated_button import AnimatedButton
+        except ImportError:
+            from src.ui.animated_button import AnimatedButton
+        btn = AnimatedButton(text)
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         btn.setStyleSheet(self._btn_style)
@@ -240,8 +244,11 @@ class SelectionToolbar(QWidget):
             new_x, new_y = x + 10, y + 8
 
         self.move(new_x, new_y)
+        _fresh = not self.isVisible()
         self.show()
         self.raise_()
+        if _fresh:
+            self._play_entrance(new_x, new_y)
         self._is_just_shown = True
         QTimer.singleShot(JUST_SHOWN_GRACE_MS, self._reset_just_shown)
         self._mouse_check_timer.start()
@@ -259,7 +266,48 @@ class SelectionToolbar(QWidget):
     def _hide_now(self):
         if self.isVisible():
             self._mouse_check_timer.stop()
+            self._stop_entrance()
             self.hide()
+
+    # ------------------------------------------------------------------
+    # 入场动画：淡入 + 轻微上浮（顶层窗口用 windowOpacity，分数 DPI 安全）
+    # ------------------------------------------------------------------
+    _ENTRANCE_MS = 110
+    _ENTRANCE_RISE = 5
+
+    def _play_entrance(self, x: int, y: int):
+        self._stop_entrance()
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        rise = self._ENTRANCE_RISE
+        self.move(x, y + rise)
+        self.setWindowOpacity(0.0)
+
+        def apply(p):
+            p = max(0.0, min(1.0, float(p)))
+            self.setWindowOpacity(p)
+            self.move(x, y + int(round(rise * (1.0 - p))))
+
+        def done():
+            self.setWindowOpacity(1.0)
+            self.move(x, y)
+            self._entrance_driver = None
+
+        self._entrance_driver = animate_float(
+            self, 0.0, 1.0, self._ENTRANCE_MS, apply, on_finished=done)
+
+    def _stop_entrance(self):
+        drv = getattr(self, '_entrance_driver', None)
+        if drv is not None:
+            try:
+                from .anim_clock import stop_driver
+            except ImportError:
+                from src.ui.anim_clock import stop_driver
+            stop_driver(drv)
+            self._entrance_driver = None
+            self.setWindowOpacity(1.0)
 
     # ------------------------------------------------------------------
     # 自动隐藏

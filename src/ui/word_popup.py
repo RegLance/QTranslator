@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QFrame, QGraphicsDropShadowEffect, QApplication,
     QSizePolicy,
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QPoint, QObject, QPointF, QTimer
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QPoint, QObject, QPointF, QTimer, QEvent
 from PyQt6.QtGui import QColor, QCursor, QFont, QPainter, QPen, QBrush, QPixmap, QPolygonF, QIcon
 import math
 
@@ -360,6 +360,14 @@ class WordPopup(QFrame):
         content_layout.addWidget(self._loading_label)
         self._loading_label.hide()
 
+        # 查询中的「呼吸点」动画：label 显示时启动、隐藏时停止，
+        # 不需要改动任何 show()/hide() 调用点
+        self._loading_phase = 0
+        self._loading_timer = QTimer(self)
+        self._loading_timer.setInterval(320)
+        self._loading_timer.timeout.connect(self._tick_loading)
+        self._loading_label.installEventFilter(self)
+
         layout.addWidget(self._content)
 
     def _create_star_icon(self, filled: bool) -> QIcon:
@@ -585,7 +593,8 @@ class WordPopup(QFrame):
         if _eff2 is not None and not _eff2.isEnabled():
             _eff2.setEnabled(True)
         self.setWindowOpacity(0.95)
-        if not self.isVisible():
+        _fresh_show = not self.isVisible()
+        if _fresh_show:
             self.show()
         # Windows layered 窗口（WA_TranslucentBackground）hide→show 后
         # 可能呈现旧 backing store，setText/repaint 均不刷新；
@@ -603,6 +612,9 @@ class WordPopup(QFrame):
         except ImportError:
             from src.utils.window_front import raise_without_activating
         raise_without_activating(self)
+        if _fresh_show:
+            # 首次弹出才做入场动画；查询中切换单词不重复淡入（避免闪烁）
+            self._play_entrance()
         _diag_log("show_at installing hooks")
         _install_global_mouse_hook()
         _install_global_keyboard_hook()
@@ -613,6 +625,69 @@ class WordPopup(QFrame):
 
         # === 第 5 步：后台查询释义（UI 已显示新单词和「查询中…」） ===
         self._start_lookup()
+
+    # ------------------------------------------------------------------
+    # 入场动画 / 查询中动画
+    # ------------------------------------------------------------------
+
+    _ENTRANCE_MS = 150      # 入场时长
+    _ENTRANCE_RISE = 8      # 入场上移距离（px）
+    _FINAL_OPACITY = 0.95   # 卡片常态透明度（与历史行为一致）
+
+    def _play_entrance(self):
+        """淡入 + 轻微上移入场（顶层窗口走 windowOpacity，分数 DPI 安全）。"""
+        self._stop_entrance()
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        final = QPoint(self.pos())
+        rise = self._ENTRANCE_RISE
+        self.move(final.x(), final.y() + rise)
+        self.setWindowOpacity(0.0)
+
+        def apply(p):
+            p = max(0.0, min(1.0, float(p)))
+            self.setWindowOpacity(self._FINAL_OPACITY * p)
+            self.move(final.x(), final.y() + int(round(rise * (1.0 - p))))
+
+        def done():
+            self.setWindowOpacity(self._FINAL_OPACITY)
+            self.move(final)
+            self._entrance_driver = None
+
+        self._entrance_driver = animate_float(
+            self, 0.0, 1.0, self._ENTRANCE_MS, apply, on_finished=done)
+
+    def _stop_entrance(self):
+        """中断入场动画并落到终态（释义返回重定位/隐藏时调用）。"""
+        drv = getattr(self, '_entrance_driver', None)
+        if drv is not None:
+            try:
+                from .anim_clock import stop_driver
+            except ImportError:
+                from src.ui.anim_clock import stop_driver
+            stop_driver(drv)
+            self._entrance_driver = None
+            self.setWindowOpacity(self._FINAL_OPACITY)
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, '_loading_label', None):
+            if event.type() == QEvent.Type.Show:
+                self._loading_phase = 0
+                self._tick_loading()
+                self._loading_timer.start()
+            elif event.type() == QEvent.Type.Hide:
+                self._loading_timer.stop()
+                self._loading_label.setText(t('查询中…'))
+        return super().eventFilter(obj, event)
+
+    def _tick_loading(self):
+        """查询中提示的循环点（… → . → .. → …），给出「仍在工作」的可见信号。"""
+        self._loading_phase = (self._loading_phase + 1) % 3
+        dots = '.' * (self._loading_phase + 1)
+        base = t('查询中…').rstrip('….')
+        self._loading_label.setText(base + dots)
 
     def _resize_to_content(self):
         """按内容重算窗口宽度并调整尺寸。
@@ -650,6 +725,8 @@ class WordPopup(QFrame):
 
     def _position_popup(self, anchor_pos: QPoint):
         """根据锚点位置计算弹窗显示位置，确保不超出屏幕边界。"""
+        # 重定位前结束入场动画，避免动画把窗口拉回旧锚点
+        self._stop_entrance()
         screen = QApplication.screenAt(anchor_pos)
         if screen is None:
             screen = QApplication.primaryScreen()
@@ -848,6 +925,9 @@ class WordPopup(QFrame):
         except Exception:
             pass
         self._cancel_lookup()
+        self._stop_entrance()
+        if hasattr(self, '_loading_timer'):
+            self._loading_timer.stop()
         _diag_log("hide_popup uninstalling hooks")
         _uninstall_global_mouse_hook()
         _uninstall_global_keyboard_hook()

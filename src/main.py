@@ -439,6 +439,7 @@ try:
     from .ui.history_window import get_history_window
     from .ui.vocabulary_window import get_vocabulary_window
     from .ui.help_window import get_help_window
+    from .ui.settings_tabs import SettingsTabBar, AnimatedStackedWidget
     from .ui.reminder_window import get_reminder_window
     from .core.reminder import get_reminder_manager
     from .ui.splash_screen import SplashScreen
@@ -472,6 +473,7 @@ except ImportError:
     from src.ui.history_window import get_history_window
     from src.ui.vocabulary_window import get_vocabulary_window
     from src.ui.help_window import get_help_window
+    from src.ui.settings_tabs import SettingsTabBar, AnimatedStackedWidget
     from src.ui.reminder_window import get_reminder_window
     from src.core.reminder import get_reminder_manager
     from src.ui.splash_screen import SplashScreen
@@ -759,19 +761,18 @@ class SettingsDialog(QWidget):
 
         content_layout.addWidget(self._title_bar)
 
-        # 滚动区域
-        self._scroll_area = QScrollArea()
-        self._scroll_area.setWidgetResizable(True)
-        self._scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # 垂直滚动条常显：避免内容高度变化时滚动条出现/消失导致视口宽度变化
-        # → 所有控件横向重排 → 界面闪烁
-        self._scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        # 分类 tab 栏（滑动指示条动画；页面切换动画见 AnimatedStackedWidget）
+        self._tab_bar = SettingsTabBar()
+        self._tab_label_keys = ['API', '外观', '快捷键', '划词', '功能', '通用']
+        for _key in self._tab_label_keys:
+            self._tab_bar.add_tab(t(_key))
+        content_layout.addWidget(self._tab_bar)
 
-        # 滚动内容容器
+        # 临时容器：各分组先在此构建，_setup_ui 末尾再按分类重父级到各自分页
         self._scroll_content = QWidget()
         scroll_layout = QVBoxLayout(self._scroll_content)
         scroll_layout.setSpacing(16)
-        scroll_layout.setContentsMargins(8, 8, 8, 16)  # 底部增加边距避免视觉截断
+        scroll_layout.setContentsMargins(8, 8, 8, 16)
 
         # API 配置组
         self._api_group = QGroupBox(t('API 配置'))
@@ -1469,8 +1470,55 @@ class SettingsDialog(QWidget):
 
         scroll_layout.addWidget(self._sys_group)
 
-        self._scroll_area.setWidget(self._scroll_content)
-        content_layout.addWidget(self._scroll_area, 1)
+        # ── 分类分页：12 个分组按 6 类重父级到各自可滚动页 ──
+        # 垂直滚动条常显：避免内容高度变化时滚动条出现/消失导致视口宽度变化
+        # → 所有控件横向重排 → 界面闪烁
+        self._pages_stack = AnimatedStackedWidget()
+        # 不透明底：页滑入动画移动子控件时父级重绘要能擦掉旧像素，防残影
+        self._pages_stack.setObjectName("settingsPagesStack")
+        self._category_pages = []
+        _categories = [
+            [self._api_group],                                    # API
+            [self._theme_group, self._font_group],                # 外观
+            [self._hotkey_group],                                 # 快捷键
+            [self._blacklist_group, self._toolbar_group],         # 划词
+            [self._chat_group, self._writing_group,
+             self._polishing_group, self._tts_group],             # 功能
+            [self._translator_window_group, self._sys_group],     # 通用
+        ]
+        for _groups in _categories:
+            _page = QScrollArea()
+            _page.setWidgetResizable(True)
+            _page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            _page.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            _content = QWidget()
+            _lay = QVBoxLayout(_content)
+            _lay.setSpacing(16)
+            _lay.setContentsMargins(8, 8, 8, 16)  # 底部增加边距避免视觉截断
+            for _g in _groups:
+                _lay.addWidget(_g)  # 自动从临时容器重父级到分页
+            _lay.addStretch(1)  # 分组少的页不被拉伸变形
+            _page.setWidget(_content)
+            self._pages_stack.addWidget(_page)
+            self._category_pages.append(_page)
+        self._tab_bar.current_changed.connect(self._pages_stack.switch_to)
+        # 分数 DPI + 分层窗口：脏区 flush 取整会漏像素，在指示条旧边缘 /
+        # 滚动区顶缘留下残影细条。动画每 tick 重绘 tab 带区擦除（整窗重绘
+        # 太贵会掉帧），动画结束与滚动停止后再整窗兜底。
+        self._tab_bar._driver.ticked.connect(self._repaint_tab_band)
+        self._tab_bar._driver.finished.connect(self.update)
+        self._scroll_repaint_timer = QTimer(self)
+        self._scroll_repaint_timer.setSingleShot(True)
+        self._scroll_repaint_timer.setInterval(80)
+        self._scroll_repaint_timer.timeout.connect(self.update)
+        for _page in self._category_pages:
+            _page.verticalScrollBar().valueChanged.connect(
+                self._on_page_scrolled)
+        content_layout.addWidget(self._pages_stack, 1)
+
+        # 丢弃临时容器（分组已全部移入分页）
+        self._scroll_content.deleteLater()
+        self._scroll_content = None
 
         # 底部按钮栏
         self._btn_bar = QFrame()
@@ -1579,6 +1627,37 @@ class SettingsDialog(QWidget):
             QPushButton#closeBtn:hover {{
                 background-color: {t['close_hover']};
                 color: #ffffff;
+            }}
+
+            /* 分类 tab 栏：不透明底（与 contentFrame 同色）。
+               transparent 会让父级重绘不填底，指示条滑动后旧像素
+               留在 backing store 里形成蓝色残影条 */
+            QWidget#settingsTabBar {{
+                background-color: {t['bg_color']};
+                border-bottom: 1px solid {t['border_color']};
+            }}
+            QPushButton#settingsTabBtn {{
+                background-color: transparent;
+                color: {t['text_secondary']};
+                border: none;
+                border-radius: 6px;
+                padding: 0 10px;
+                font-size: 13px;
+            }}
+            QPushButton#settingsTabBtn:hover {{
+                background-color: {t['button_hover']};
+                color: {t['text_primary']};
+            }}
+            QPushButton#settingsTabBtn:checked {{
+                color: {t['accent_color']};
+            }}
+            QStackedWidget#settingsPagesStack {{
+                background-color: {t['bg_color']};
+            }}
+            QFrame#settingsTabIndicator {{
+                background-color: {t['accent_color']};
+                border: none;
+                border-radius: 1px;
             }}
 
             /* 滚动区域 */
@@ -2543,9 +2622,11 @@ class SettingsDialog(QWidget):
     def eventFilter(self, obj, event):
         """事件过滤器，用于禁用控件的滚轮事件并转发给滚动区域"""
         if event.type() == event.Type.Wheel:
-            # 将滚轮事件转发给滚动区域，而不是直接吞掉
-            if hasattr(self, '_scroll_area') and self._scroll_area:
-                QApplication.sendEvent(self._scroll_area.verticalScrollBar(), event)
+            # 将滚轮事件转发给当前分类页的滚动区域，而不是直接吞掉
+            if hasattr(self, '_pages_stack') and self._pages_stack:
+                _page = self._pages_stack.currentWidget()
+                if _page is not None:
+                    QApplication.sendEvent(_page.verticalScrollBar(), event)
             return True
         return super().eventFilter(obj, event)
 
@@ -2667,6 +2748,35 @@ class SettingsDialog(QWidget):
         self._chat_api_test_btn.setEnabled(
             not self._chat_shared_api_check.isChecked())
 
+    def _repaint_tab_band(self, full: bool = False):
+        """擦除分数 DPI 下脏区取整漏像素留下的残影细条。
+
+        动画每 tick 只重绘「指示条上一帧∪当前帧」的扫掠矩形（加几像素余量
+        覆盖取整误差与滚动区顶缘）——整条带区每 tick 重绘太贵，实测会把
+        指示条压到 ~118fps，达不到 120fps 下限。滚动/动画结束仍整带区兜底。
+        """
+        bar = self._tab_bar
+        drv = getattr(bar, '_driver', None)
+        if not full and drv is not None and drv.is_running():
+            cur = QRect(bar._indicator.geometry())
+            prev = getattr(self, '_tab_band_prev', None)
+            r = QRect(cur)
+            if prev is not None:
+                r = r.united(prev)
+            r.adjust(-4, -4, 4, 14)
+            self._tab_band_prev = cur
+            origin = bar.mapTo(self, QPoint(0, 0))
+            self.update(QRect(origin.x() + r.x(), origin.y() + r.y(),
+                              r.width(), r.height()))
+            return
+        self._tab_band_prev = None
+        top = bar.mapTo(self, QPoint(0, -2))
+        self.update(QRect(top.x(), top.y(), bar.width(), bar.height() + 12))
+
+    def _on_page_scrolled(self, _value):
+        self._repaint_tab_band(True)
+        self._scroll_repaint_timer.start()
+
     def _on_theme_combo_changed(self, index):
         """主题下拉框选项变更时，控制自定义颜色选择器的可见性"""
         self._update_custom_color_visibility()
@@ -2690,6 +2800,7 @@ class SettingsDialog(QWidget):
         if not hasattr(self, '_save_btn'):
             return
         self._title_label.setText(t('设置'))
+        self._tab_bar.set_tab_texts([t(k) for k in self._tab_label_keys])
         self._api_group.setTitle(t('API 配置'))
         self._model_hint_label.setText(t('推荐使用Instruct模型，Thinking模型响应会比较慢'))
         self._vision_shared_check.setText(t('识图模型与翻译模型相同'))
@@ -3178,222 +3289,11 @@ def get_settings_dialog() -> SettingsDialog:
     return _settings_dialog_instance
 
 
-class FadeableToastBase(QWidget):
-    """Toast 淡出动画基类"""
-
-    # 子类需覆盖此列表
-    _active_toasts = []
-
-    def __init__(self, auto_close_ms: int = 2000):
-        super().__init__(None)
-
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.WindowStaysOnTopHint |
-            Qt.WindowType.Tool
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-
-        # 自动关闭定时器
-        self._close_timer = QTimer(self)
-        self._close_timer.setSingleShot(True)
-        self._close_timer.timeout.connect(self._fade_out)
-
-        # 淡出动画
-        self._opacity = 1.0
-        self._fade_timer = QTimer(self)
-        self._fade_timer.timeout.connect(self._do_fade)
-
-        self._auto_close_ms = auto_close_ms
-
-    def _start_auto_close(self):
-        """启动自动关闭计时器（子类在 UI 初始化完成后调用）"""
-        self._close_timer.start(self._auto_close_ms)
-
-    def _position_at_bottom_center(self, margin_bottom: int = 60):
-        """定位窗口到屏幕底部中央"""
-        screen = QApplication.primaryScreen()
-        if screen:
-            screen_geo = screen.availableGeometry()
-            x = (screen_geo.width() - self.width()) // 2
-            y = screen_geo.height() - self.height() - margin_bottom
-            self.move(x, y)
-
-    def _fade_out(self):
-        """开始淡出"""
-        self._fade_timer.start(30)
-
-    def _do_fade(self):
-        """执行淡出动画"""
-        self._opacity -= 0.05
-        if self._opacity <= 0:
-            self._fade_timer.stop()
-            self.close()
-            toast_list = type(self)._active_toasts
-            if self in toast_list:
-                toast_list.remove(self)
-            self.deleteLater()
-        else:
-            self.setWindowOpacity(self._opacity)
-
-
-class SimpleToastWidget(FadeableToastBase):
-    """简洁 Toast 消息提示组件（单行文字，宽度自适应）"""
-
-    _active_toasts = []
-
-    def __init__(self, message: str):
-        super().__init__(auto_close_ms=2000)
-
-        self._setup_ui(message)
-        self._position_at_bottom_center(margin_bottom=60)
-        self._start_auto_close()
-
-    def _setup_ui(self, message: str):
-        """设置UI - 单行文字，宽度自适应"""
-        # 使用 QFrame 作为容器，避免样式影响子控件
-        self._container = QFrame(self)
-        self._container.setObjectName("toastContainer")
-
-        # 主布局
-        main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.addWidget(self._container)
-
-        # 内容布局
-        layout = QHBoxLayout(self._container)
-        layout.setContentsMargins(16, 10, 16, 10)
-        layout.setSpacing(6)
-
-        # 绿色背景 - 只应用到容器
-        bg_color = "#1a7f37"
-
-        self._container.setStyleSheet(f"""
-            QFrame#toastContainer {{
-                background-color: {bg_color};
-                border-radius: 6px;
-            }}
-        """)
-
-        # 勾选图标
-        icon_label = QLabel("✓")
-        icon_label.setStyleSheet("""
-            QLabel {
-                color: #ffffff;
-                font-size: 14px;
-                font-weight: bold;
-                background-color: transparent;
-            }
-        """)
-        layout.addWidget(icon_label)
-
-        # 文字
-        msg_label = QLabel(message)
-        msg_label.setStyleSheet("""
-            QLabel {
-                color: #ffffff;
-                font-size: 13px;
-                background-color: transparent;
-            }
-        """)
-        layout.addWidget(msg_label)
-
-        # 宽度自适应文字长度
-        self.adjustSize()
-
-        # 添加阴影
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(8)
-        shadow.setColor(QColor(0, 0, 0, 60))
-        shadow.setOffset(0, 2)
-        self.setGraphicsEffect(shadow)
-
-    @staticmethod
-    def show_message(message: str):
-        """静态方法：显示简洁Toast消息"""
-        toast = SimpleToastWidget(message)
-        SimpleToastWidget._active_toasts.append(toast)
-        toast.show()
-
-
-class ToastWidget(FadeableToastBase):
-    """Toast 消息提示组件"""
-
-    _active_toasts = []
-
-    def __init__(self, title: str, message: str, msg_type: str = "info"):
-        super().__init__(auto_close_ms=2500)
-
-        self._setup_ui(title, message, msg_type)
-        self._position_at_bottom_center(margin_bottom=80)
-        self._start_auto_close()
-
-    def _setup_ui(self, title: str, message: str, msg_type: str):
-        """设置UI"""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(4)
-
-        # 根据类型设置颜色
-        if msg_type == "success" or msg_type == "info":
-            bg_color = "#1a7f37"
-            icon = "✓"
-        elif msg_type == "warning":
-            bg_color = "#d29922"
-            icon = "⚠"
-        elif msg_type == "error":
-            bg_color = "#cf222e"
-            icon = "✕"
-        else:
-            bg_color = "#007AFF"  # 现代蓝
-            icon = "✓"
-
-        self.setStyleSheet(f"""
-            QWidget {{
-                background-color: {bg_color};
-                border-radius: 8px;
-            }}
-        """)
-
-        # 标题
-        title_label = QLabel(f"{icon} {title}")
-        title_label.setStyleSheet("""
-            QLabel {
-                color: #ffffff;
-                font-size: 14px;
-                font-weight: bold;
-            }
-        """)
-        layout.addWidget(title_label)
-
-        # 消息
-        msg_label = QLabel(message)
-        msg_label.setStyleSheet("""
-            QLabel {
-                color: #ffffff;
-                font-size: 12px;
-            }
-        """)
-        layout.addWidget(msg_label)
-
-        # 设置固定宽度
-        self.setFixedWidth(280)
-        self.adjustSize()
-
-        # 添加阴影
-        shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(10)
-        shadow.setColor(QColor(0, 0, 0, 80))
-        shadow.setOffset(0, 2)
-        self.setGraphicsEffect(shadow)
-
-    @staticmethod
-    def show_message(title: str, message: str, msg_type: str = "info"):
-        """静态方法：显示Toast消息"""
-        toast = ToastWidget(title, message, msg_type)
-        ToastWidget._active_toasts.append(toast)
-        toast.show()
+# Toast 组件已抽取到 ui/toast.py（主窗复制/收藏等反馈共用），re-export 保持兼容
+try:
+    from .ui.toast import FadeableToastBase, SimpleToastWidget, ToastWidget, UndoToastWidget
+except ImportError:
+    from src.ui.toast import FadeableToastBase, SimpleToastWidget, ToastWidget, UndoToastWidget
 
 
 class CustomActionWorker(QThread):

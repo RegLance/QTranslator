@@ -10,20 +10,20 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QListWidget, QListWidgetItem, QFrame,
     QGraphicsDropShadowEffect, QLineEdit, QDialog,
-    QAbstractItemView, QSplitter, QScrollArea, QFileDialog
+    QAbstractItemView, QSplitter, QScrollArea, QFileDialog, QMenu
 )
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QRect, QTimer
-from PyQt6.QtGui import QColor, QCursor, QMouseEvent, QIcon, QPainter, QPixmap, QPen, QHideEvent
+from PyQt6.QtGui import QColor, QCursor, QMouseEvent, QIcon, QPainter, QPixmap, QPen, QHideEvent, QShortcut, QKeySequence
 
 try:
     from ..utils.history import get_history, HistoryItem
-    from ..utils.theme import get_theme, get_scrollbar_style, get_splitter_style
+    from ..utils.theme import get_theme, get_scrollbar_style, get_splitter_style, get_menu_style, contrast_text_on
     from ..config import APP_NAME, get_config
     from ..utils.tts import get_tts
     from ..utils.tts_speak_indicator import TtsSpeakPrepareIndicator
 except ImportError:
     from src.utils.history import get_history, HistoryItem
-    from src.utils.theme import get_theme, get_scrollbar_style, get_splitter_style
+    from src.utils.theme import get_theme, get_scrollbar_style, get_splitter_style, get_menu_style, contrast_text_on
     from src.config import APP_NAME, get_config
     from src.utils.tts import get_tts
     from src.utils.tts_speak_indicator import TtsSpeakPrepareIndicator
@@ -404,6 +404,12 @@ class HistoryWindow(QWidget):
 
         # 历史列表
         self._history_list = QListWidget()
+        # 去掉 Windows 原生样式在当前项外画的黑色焦点框（保留方向键导航）
+        try:
+            from .focus_rect import suppress_item_focus_rect
+        except ImportError:
+            from src.ui.focus_rect import suppress_item_focus_rect
+        suppress_item_focus_rect(self._history_list)
         self._history_list.setStyleSheet(f"""
             QListWidget {{
                 background-color: {theme['bg_secondary']};
@@ -412,6 +418,10 @@ class HistoryWindow(QWidget):
                 color: {theme['text_primary']};
                 font-size: 13px;
                 padding: 4px;
+                outline: none;
+            }}
+            QListWidget:focus {{
+                outline: none;
             }}
             QListWidget::item {{
                 padding: 8px;
@@ -420,9 +430,9 @@ class HistoryWindow(QWidget):
             }}
             QListWidget::item:selected {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {contrast_text_on(theme['accent_color'])};
             }}
-            QListWidget::item:hover {{
+            QListWidget::item:hover:!selected {{
                 background-color: {theme['list_item_hover']};
             }}
             {get_scrollbar_style(theme)}
@@ -431,6 +441,21 @@ class HistoryWindow(QWidget):
         self._history_list.itemClicked.connect(self._on_item_clicked)
         self._history_list.itemDoubleClicked.connect(self._on_item_double_clicked)
         self._splitter.addWidget(self._history_list)
+
+        # 空状态提示 + 单条删除（Delete 键 / 右键菜单），删除与清空均可撤销
+        try:
+            from .list_anim import EmptyStateOverlay
+        except ImportError:
+            from src.ui.list_anim import EmptyStateOverlay
+        self._empty_overlay = EmptyStateOverlay(
+            self._history_list, theme,
+            t('暂无翻译历史'), t('翻译后会自动保存到这里'))
+        self._row_anim_busy = False
+        self._history_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._history_list.customContextMenuRequested.connect(self._on_list_context_menu)
+        _del_sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), self._history_list)
+        _del_sc.setContext(Qt.ShortcutContext.WidgetShortcut)
+        _del_sc.activated.connect(self._delete_current_record)
 
         # 详情面板 - 使用滚动区域
         self._detail_scroll = QScrollArea()
@@ -704,6 +729,8 @@ class HistoryWindow(QWidget):
     def _apply_theme(self):
         """应用主题"""
         theme = get_theme(self._theme_style)
+        if hasattr(self, '_empty_overlay'):
+            self._empty_overlay.set_theme(theme)
 
         # 更新内容框架
         self._content_frame.setStyleSheet(f"""
@@ -808,6 +835,10 @@ class HistoryWindow(QWidget):
                 color: {theme['text_primary']};
                 font-size: 13px;
                 padding: 4px;
+                outline: none;
+            }}
+            QListWidget:focus {{
+                outline: none;
             }}
             QListWidget::item {{
                 padding: 8px;
@@ -816,9 +847,9 @@ class HistoryWindow(QWidget):
             }}
             QListWidget::item:selected {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {contrast_text_on(theme['accent_color'])};
             }}
-            QListWidget::item:hover {{
+            QListWidget::item:hover:!selected {{
                 background-color: {theme['list_item_hover']};
             }}
             {get_scrollbar_style(theme)}
@@ -1007,6 +1038,7 @@ class HistoryWindow(QWidget):
             self._history_list.addItem(list_item)
 
         self._status_label.setText(t('共 {0} 条记录', len(items)))
+        self._sync_empty_state(len(items), False)
 
     def _on_search_input_changed(self, keyword: str):
         """搜索框内容变化时启动防抖定时器"""
@@ -1036,6 +1068,92 @@ class HistoryWindow(QWidget):
             self._history_list.addItem(list_item)
 
         self._status_label.setText(t('找到 {0} 条记录', len(items)))
+        self._sync_empty_state(len(items), bool(keyword.strip()))
+
+    def _sync_empty_state(self, count: int, searching: bool = False):
+        """列表为空时显示空状态（搜索无结果用另一套文案）。"""
+        ov = getattr(self, '_empty_overlay', None)
+        if ov is None:
+            return
+        if count == 0:
+            if searching:
+                ov.set_text(t('未找到匹配的记录'), t('换个关键词试试'))
+            else:
+                ov.set_text(t('暂无翻译历史'), t('翻译后会自动保存到这里'))
+        ov.sync(count)
+
+    def _refresh_count_status(self):
+        n = self._history_list.count()
+        if self._search_input.text().strip():
+            self._status_label.setText(t('找到 {0} 条记录', n))
+        else:
+            self._status_label.setText(t('共 {0} 条记录', n))
+
+    def _reload_current_view(self):
+        kw = self._search_input.text().strip()
+        if kw:
+            self._search_history(kw)
+        else:
+            self._load_history()
+
+    def _show_undo_toast(self, message: str, records: list):
+        """删除/清空后的可撤销反馈（6s 内点「撤销」恢复）。"""
+        try:
+            from .toast import UndoToastWidget
+        except ImportError:
+            from src.ui.toast import UndoToastWidget
+
+        def undo():
+            self._history.restore_records(records)
+            self._reload_current_view()
+
+        UndoToastWidget.show_message(message, undo)
+
+    def _on_list_context_menu(self, pos):
+        item = self._history_list.itemAt(pos)
+        if item is None:
+            return
+        self._history_list.setCurrentItem(item)
+        theme = get_theme(self._theme_style)
+        menu = QMenu(self)
+        menu.setStyleSheet(get_menu_style(theme))
+        act = menu.addAction(t('删除该条'))
+        act.triggered.connect(self._delete_current_record)
+        menu.exec(self._history_list.viewport().mapToGlobal(pos))
+
+    def _delete_current_record(self):
+        """删除选中记录：行淡出+高度塌陷，随后落库并给出可撤销 toast。"""
+        if getattr(self, '_row_anim_busy', False):
+            return
+        row = self._history_list.currentRow()
+        if row < 0:
+            return
+        item = self._history_list.item(row)
+        rec = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if rec is None:
+            return
+        self._row_anim_busy = True
+        theme = get_theme(self._theme_style)
+        try:
+            from .list_anim import fade_remove_row
+        except ImportError:
+            from src.ui.list_anim import fade_remove_row
+
+        def after():
+            self._row_anim_busy = False
+            self._history.delete_record(rec.id)
+            if self._current_item is not None and self._current_item.id == rec.id:
+                self._current_item = None
+                self._original_detail.clear()
+                self._translated_detail.clear()
+                self._meta_label.clear()
+            self._refresh_count_status()
+            self._sync_empty_state(self._history_list.count(),
+                                   bool(self._search_input.text().strip()))
+            self._show_undo_toast(t('已删除 {0} 条记录', 1), [rec])
+
+        fade_remove_row(self._history_list, row, after,
+                        text_color=theme['text_primary'])
 
     def _on_item_clicked(self, list_item: QListWidgetItem):
         """单击选中条目"""
@@ -1291,10 +1409,15 @@ class HistoryWindow(QWidget):
 
         # 使用 exec() 等待用户确认
         if dialog.exec() == QDialog.DialogCode.Accepted:
+            snapshot = list(self._history.get_history(
+                limit=self._history.MAX_HISTORY_COUNT))
+            n = len(snapshot)
             self._history.clear_history()
             self._load_history()
             self._current_item = None
             self._original_detail.clear()
+            if n:
+                self._show_undo_toast(t('已清空 {0} 条记录', n), snapshot)
         self._translated_detail.clear()
         self._meta_label.clear()
 

@@ -197,6 +197,31 @@ class TranslationHistory:
         self._history.clear()
         self.flush()
         log_info("翻译历史已清空")
+
+    def restore_records(self, items: List[HistoryItem]) -> int:
+        """撤销删除/清空：把快照条目放回（保留原 id 与时间戳）。
+
+        已存在的 id 跳过（避免重复撤销造成重复记录）；恢复后按 id
+        （即时间戳字符串）降序排列，保持「最新在前」，并截断到上限。
+        返回实际恢复的条数。
+        """
+        if not items:
+            return 0
+        existing = {it.id for it in self._history}
+        added = 0
+        for it in items:
+            if it.id in existing:
+                continue
+            self._history.append(it)
+            existing.add(it.id)
+            added += 1
+        if added:
+            self._history.sort(key=lambda x: x.id, reverse=True)
+            if len(self._history) > self.MAX_HISTORY_COUNT:
+                self._history = self._history[:self.MAX_HISTORY_COUNT]
+            self.flush()
+            log_info(f"翻译历史: 撤销恢复 {added} 条")
+        return added
     
     def get_recent_languages(self) -> List[str]:
         """获取最近使用的目标语言"""

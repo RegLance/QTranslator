@@ -1,0 +1,6 @@
+prim 41
+prim 3
+=== setup done, style=QCommonStyle ===
+prim 41
+prim 3
+=== grab done ===

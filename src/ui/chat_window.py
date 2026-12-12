@@ -24,6 +24,12 @@ from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import (Qt, QPoint, QRect, QThread, pyqtSignal, QTimer,
                           QEvent, QEasingCurve, QTimeLine, QSize)
+try:
+    from .anim_clock import (TICK_MS as _ANIM_TICK_MS, hold_timer_resolution,
+                             release_timer_resolution)
+except ImportError:
+    from src.ui.anim_clock import (TICK_MS as _ANIM_TICK_MS, hold_timer_resolution,
+                                   release_timer_resolution)
 from PyQt6.QtGui import (QCursor, QIcon, QPainter, QPen, QColor,
                          QPainterPath)
 from PyQt6.QtWidgets import (
@@ -784,11 +790,18 @@ class _SmoothWheelScroll(QScrollArea):
         super().__init__(parent)
         self._smooth_tl = None   # 滚动动画 QTimeLine
         self._smooth_target = 0  # 累加的滚动目标值
+        self._smooth_res_held = False  # 是否持有 Windows 1ms 定时器分辨率
+
+    def _release_smooth_res(self):
+        if self._smooth_res_held:
+            self._smooth_res_held = False
+            release_timer_resolution()
 
     def stopSmooth(self):
         if self._smooth_tl is not None:
             self._smooth_tl.stop()
             self._smooth_tl = None
+        self._release_smooth_res()
 
     def smoothWheel(self, delta: int):
         bar = self.verticalScrollBar()
@@ -803,21 +816,26 @@ class _SmoothWheelScroll(QScrollArea):
         self._smooth_target = target
         if self._smooth_tl is not None:
             self._smooth_tl.stop()
-        # 时长随距离伸缩：短程迅捷、长程不拖沓；16ms 更新节拍
-        # （QTimeLine 默认 33ms 仅约 30 帧/秒，减半后贴齐显示刷新率）
+        self._release_smooth_res()
+        # 时长随距离伸缩：短程迅捷、长程不拖沓；节拍跟随全局动画时钟
+        # （QTimeLine 默认 33ms 仅约 30 帧/秒，达不到 120fps 下限）
         dist = abs(target - bar.value())
         dur = max(self._wheel_dur[0], min(self._wheel_dur[1], dist * 3 // 2))
         tl = QTimeLine(dur, self)
-        tl.setUpdateInterval(16)
+        tl.setUpdateInterval(_ANIM_TICK_MS)
         tl.setFrameRange(bar.value(), target)
         tl.setEasingCurve(QEasingCurve(QEasingCurve.Type.OutQuad))
         tl.frameChanged.connect(bar.setValue)
         tl.finished.connect(self._on_smooth_done)
         self._smooth_tl = tl
+        # QTimeLine 不走 PreciseAnimDriver，需自行持有 1ms 分辨率
+        self._smooth_res_held = True
+        hold_timer_resolution()
         tl.start()
 
     def _on_smooth_done(self):
         self._smooth_tl = None
+        self._release_smooth_res()
 
 
 class _InputResizeHandle(QFrame):
@@ -882,8 +900,11 @@ class _ReasoningScroll(_SmoothWheelScroll):
         self.setSizePolicy(QSizePolicy.Policy.Expanding,
                            QSizePolicy.Policy.Fixed)
         self._grow_anim = None  # QTimeLine 增长动画（见 animateToHeight）
+        self._grow_res_held = False  # 是否持有 Windows 1ms 定时器分辨率
         self._animate_grow = False  # 长高动画开关（恒 False：动画读起来像新行滑动）
         self._reserve_w = None  # 引用本框高度的流式占位 widget
+        self._user_collapsed = False  # 用户手动折叠（折叠期间不参与自适应）
+        self._fit_h = 0  # 最近一次自适应算出的高度（展开时恢复用）
 
     def wheelEvent(self, ev):
         """滚轮到边界即停：内容滚到底/顶后吞掉滚轮事件，不再外传给
@@ -912,26 +933,168 @@ class _ReasoningScroll(_SmoothWheelScroll):
             if self._reserve_w is not None:
                 self._reserve_w.updateGeometry()
 
-    def animateToHeight(self, target: int):
+    def animateToHeight(self, target: int, interval_ms: int = 0):
         """从当前高度平滑过渡到 target；动画中再次调用则重定目标续接。
         不用 QPropertyAnimation：其帧更新在上一帧布局定稿前触发，直接设高
         会带着旧占位高度先做一轮布局（总高瞬间 ±数像素、标题一帧抖动）。
         改用 0ms 定时器逐帧推进：posted timer 先于动画 update 事件触发，
-        框高与占位高在同一事件内同步设置，布局生效时两者皆为新值"""
+        框高与占位高在同一事件内同步设置，布局生效时两者皆为新值。
+
+        interval_ms: 帧间隔；0 用 QTimeLine 默认（约 33ms），
+        手动折叠/展开传 8 以贴齐高刷新率（机制不变，只提帧）。
+        """
         cur = self.minimumHeight()
         if target == cur:
             return
         if self._grow_anim is not None:
             self._grow_anim.stop()
+        self._release_grow_res()
         # 时长随增幅伸缩：约 6ms/px，夹在 80~220ms，逐行增长时衔接连贯
         dur = max(80, min(220, abs(target - cur) * 6))
         tl = QTimeLine(dur, self)
+        if interval_ms > 0:
+            tl.setUpdateInterval(interval_ms)
         tl.setFrameRange(cur, target)
         tl.setEasingCurve(QEasingCurve(QEasingCurve.Type.OutQuad))
         tl.frameChanged.connect(self.applyHeight)
         tl.finished.connect(lambda: self.applyHeight(target))
+        tl.finished.connect(self._release_grow_res)
         self._grow_anim = tl
+        self._grow_res_held = True
+        hold_timer_resolution()
         tl.start()
+
+    def _release_grow_res(self):
+        if self._grow_res_held:
+            self._grow_res_held = False
+            release_timer_resolution()
+
+
+class _ToolStatusChip(QLabel):
+    """工具调用状态提示：浮于消息区视口左下角的穿透式小标签。
+
+    不进任何布局、不改任何控件高度 → 对消息区高度/滚动逻辑零影响；
+    淡入淡出走颜色 alpha（不用 QGraphicsOpacityEffect，避免分数 DPI 伪影），
+    旋转帧给出「仍在工作」的可见信号，静默 3.5s 或对话结束后淡出。
+    """
+
+    _FRAMES = ('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
+
+    def __init__(self, viewport, theme):
+        super().__init__(viewport)
+        self.setObjectName("toolStatusChip")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._theme = theme
+        self._text = ""
+        self._phase = 0
+        self._alpha = 0.0
+        self._drv = None
+        self._spin = QTimer(self)
+        self._spin.setInterval(110)
+        self._spin.timeout.connect(self._tick)
+        self._idle = QTimer(self)
+        self._idle.setSingleShot(True)
+        self._idle.setInterval(3500)
+        self._idle.timeout.connect(self.fade_out)
+        viewport.installEventFilter(self)
+        self.hide()
+
+    def set_theme(self, theme):
+        self._theme = theme
+        self._restyle()
+
+    def show_info(self, text: str):
+        text = (text or '').strip().replace('\n', ' ')
+        if len(text) > 60:
+            text = text[:59] + '…'
+        self._text = text
+        self._phase = 0
+        self._restyle()
+        self.show()
+        self.raise_()
+        self._spin.start()
+        self._idle.start()
+        self._fade_to(1.0)
+
+    def _tick(self):
+        self._phase = (self._phase + 1) % len(self._FRAMES)
+        self._restyle()
+
+    def _restyle(self):
+        try:
+            from ..utils.theme import _with_alpha
+        except ImportError:
+            from src.utils.theme import _with_alpha
+        th = self._theme
+        a = self._alpha
+        self.setStyleSheet(
+            "#toolStatusChip {"
+            f" background-color: {_with_alpha(th['bg_color'], 0.92 * a)};"
+            f" border: 1px solid {_with_alpha(th['border_color'], a)};"
+            f" border-radius: 10px; color: {_with_alpha(th['text_secondary'], a)};"
+            " font-size: 12px; padding: 3px 10px; }")
+        self.setText(f"{self._FRAMES[self._phase]}  {self._text}")
+        self.adjustSize()
+        self._reposition()
+
+    def _reposition(self):
+        try:
+            vp = self.parentWidget()
+            if vp is None:
+                return
+            self.move(12, max(0, vp.height() - self.height() - 12))
+        except RuntimeError:
+            pass
+
+    def _set_alpha(self, v):
+        self._alpha = max(0.0, min(1.0, float(v)))
+        self._restyle()
+
+    def _fade_to(self, target: float, on_done=None):
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        stop_driver(self._drv)
+        self._drv = None
+        if abs(self._alpha - target) < 0.01:
+            self._set_alpha(target)
+            if on_done:
+                on_done()
+            return
+        self._drv = animate_float(self, self._alpha, target, 140,
+                                  self._set_alpha, on_finished=on_done)
+
+    def fade_out(self):
+        self._spin.stop()
+        self._idle.stop()
+
+        def done():
+            self._drv = None
+            self.hide()
+
+        self._fade_to(0.0, done)
+
+    def hide_now(self):
+        self._spin.stop()
+        self._idle.stop()
+        try:
+            from .anim_clock import stop_driver
+        except ImportError:
+            from src.ui.anim_clock import stop_driver
+        stop_driver(self._drv)
+        self._drv = None
+        self._alpha = 0.0
+        self.hide()
+
+    def eventFilter(self, obj, event):
+        try:
+            if obj is self.parentWidget() and event.type() == QEvent.Type.Resize:
+                if self.isVisible():
+                    self._reposition()
+        except RuntimeError:
+            pass
+        return False
 
 
 class ChatWindow(QWidget):
@@ -1243,7 +1406,11 @@ class ChatWindow(QWidget):
         self._input_resize_handle.attach(self._input_edit)
 
         # 发送图标按钮：浮于输入框右下角（不进布局，Resize 时定位）
-        self._send_btn = QPushButton(self._input_box)
+        try:
+            from .animated_button import AnimatedButton
+        except ImportError:
+            from src.ui.animated_button import AnimatedButton
+        self._send_btn = AnimatedButton(self._input_box)
         self._send_btn.setObjectName("sendBtn")
         self._send_btn.setFixedSize(30, 30)
         self._send_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1294,6 +1461,12 @@ class ChatWindow(QWidget):
     def _apply_theme(self):
         self._theme = get_theme(self._config.get('theme.popup_style', 'dark'))
         t = self._theme
+        _chip = getattr(self, '_tool_chip', None)
+        if _chip is not None:
+            try:
+                _chip.set_theme(t)
+            except RuntimeError:
+                self._tool_chip = None
         bg = t['bg_color']
         bg2 = t['bg_secondary']
         border = t['border_color']
@@ -1447,6 +1620,11 @@ class ChatWindow(QWidget):
             #reasoningTitle {{
                 color: {text2}; font-size: 12px; background: transparent;
             }}
+            #reasoningToggle {{
+                color: {text2}; background: transparent; border: none;
+                font-size: 12px; padding: 0 4px;
+            }}
+            #reasoningToggle:hover {{ color: {text1}; }}
             #reasoningContent {{
                 color: {text2}; background: transparent;
                 font-size: {max(font_size - 1, 12)}px;
@@ -2554,6 +2732,8 @@ class ChatWindow(QWidget):
         label = scroll.findChild(QLabel, "reasoningContent")
         if label is None:
             return
+        if getattr(scroll, '_user_collapsed', False):
+            return  # 用户手动折叠中：高度由折叠动画接管，不做自适应
         from math import ceil
         # 行高一律按富文本实测（定稿/历史的最终渲染形态）：流式纯文本的
         # fontMetrics 行距偏大，混用两套基准会在定稿瞬间产生高度跳变
@@ -2579,6 +2759,7 @@ class ChatWindow(QWidget):
         h = max(min(doc_h, collapsed_h), min_h)
         # 严格大于才算封顶：恰好 5 行无滚动余量
         scroll._capped = (doc_h > collapsed_h)
+        scroll._fit_h = h
         # 纵向滚动条永久隐藏：封顶瞬间滚动条首次出现会占掉约一个字的宽度，
         # 视口变窄、全部行提前折行，整段文字跳一下（「最后一格空着就换行」
         # 的来源）；隐藏后滚轮滚动与代码滚动（setValue）不受影响
@@ -2609,6 +2790,15 @@ class ChatWindow(QWidget):
         title.setObjectName("reasoningTitle")
         header.addWidget(title)
         header.addStretch()
+        # 手动折叠/展开（带动画）。流式长高动画仍保持停用（读起来像新行滑动），
+        # 这里只做用户主动触发的折叠，不影响自适应高度逻辑
+        toggle = QPushButton(t('收起'))
+        toggle.setObjectName("reasoningToggle")
+        toggle.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # 高度与标题一致，保证「标题固定占 1 行」的高度基准不变
+        toggle.setFixedHeight(max(title.sizeHint().height(), 14))
+        header.addWidget(toggle)
         vl.addLayout(header)
 
         scroll = _ReasoningScroll()
@@ -2646,8 +2836,31 @@ class ChatWindow(QWidget):
         scroll._capped = False
         self._fit_reasoning_scroll(scroll,
                                    width_hint=max(usable_w - 24, 60))
+        toggle.clicked.connect(
+            lambda _=False, s=scroll, b=toggle: self._toggle_reasoning_collapse(s, b))
 
         return block
+
+    def _toggle_reasoning_collapse(self, scroll, btn):
+        """折叠/展开思考内容：沿用 animateToHeight 的占位同步机制（防标题抖动），
+        只把帧间隔提到 8ms 贴齐高刷新率。"""
+        if scroll is None:
+            return
+        if not getattr(scroll, '_user_collapsed', False):
+            scroll._user_collapsed = True
+            scroll._fit_h = scroll.minimumHeight()
+            scroll.animateToHeight(0, interval_ms=_ANIM_TICK_MS)
+            btn.setText(t('展开'))
+        else:
+            scroll._user_collapsed = False
+            # 折叠期间内容可能继续增长：先恢复约束再强制重算目标高度
+            scroll.applyHeight(max(getattr(scroll, '_fit_h', 0), 1))
+            scroll._capped = False
+            self._fit_reasoning_scroll(scroll)
+            target = scroll.minimumHeight()
+            scroll.applyHeight(0)
+            scroll.animateToHeight(target, interval_ms=_ANIM_TICK_MS)
+            btn.setText(t('收起'))
 
     def _scroll_to_bottom(self):
         # 滚动到底。不可 adjustSize：widgetResizable 下容器高度由滚动区管理，
@@ -2706,6 +2919,7 @@ class ChatWindow(QWidget):
             # 停止并关闭增长动画，使定稿高度即时落定（避免动画帧覆盖定稿值）
             if rs._grow_anim is not None:
                 rs._grow_anim.stop()
+            rs._release_grow_res()
             rs._reserve_w = None
             if self._stream_reserve is not None:
                 _sp = self._stream_reserve[0]
@@ -2952,6 +3166,13 @@ class ChatWindow(QWidget):
         # 不渲染 "…" 占位气泡：发送后先只显示用户消息，思考框随首个
         # 思考 chunk 出现，正文框随首个正文 chunk 出现
         self._render_messages(force_scroll=True)
+        # 刚追加的用户消息行做一次性入场动画（空 assistant 占位不渲染，
+        # 因此布局最后一项就是本条用户消息）
+        _cnt = self._message_layout.count()
+        if _cnt > 0:
+            _it = self._message_layout.itemAt(_cnt - 1)
+            if _it is not None:
+                self._animate_new_row(_it.widget())
 
         self._worker = ChatWorker(sid, system_prompt, history, summary, summary_count,
                                   model, client_kwargs, context_limit, tools, skill_tools)
@@ -3038,9 +3259,73 @@ class ChatWindow(QWidget):
         log_info(info)
         extra = f"\n\n*{info}*" if self._stream_buffer else f"*{info}*"
         self._update_stream_display(body_extra=extra)
+        self._show_tool_status(info)
+
+    def _show_tool_status(self, info: str):
+        """工具调用状态 chip（懒创建，浮于消息区视口，不影响布局）。"""
+        chip = getattr(self, '_tool_chip', None)
+        try:
+            if chip is None:
+                chip = _ToolStatusChip(self._message_scroll.viewport(), self._theme)
+                self._tool_chip = chip
+            chip.show_info(info)
+        except RuntimeError:
+            self._tool_chip = None
+
+    def _hide_tool_status(self):
+        chip = getattr(self, '_tool_chip', None)
+        if chip is not None:
+            try:
+                chip.hide_now()
+            except RuntimeError:
+                self._tool_chip = None
+
+    def _animate_new_row(self, row):
+        """新消息行入场：高度 0→自然高（140ms），结束后解除高度约束。
+
+        只用于刚追加的用户消息行（一次性），不触碰流式行的高度自适应。
+        """
+        if row is None or not self.isVisible():
+            return
+        try:
+            lay = row.layout()
+            if lay is not None:
+                lay.activate()
+            target = row.sizeHint().height()
+            if target <= 0:
+                return
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        except RuntimeError:
+            return
+        try:
+            row.setMaximumHeight(0)
+
+            def apply(p):
+                row.setMaximumHeight(int(round(target * max(0.0, min(1.0, p)))))
+                # 长高期间保持贴底，否则新气泡会在视口下方长完再跳进来
+                if getattr(self, '_main_follow', False):
+                    try:
+                        self._scroll_to_bottom()
+                    except RuntimeError:
+                        pass
+
+            def done():
+                row.setMaximumHeight(16777215)
+                if getattr(self, '_main_follow', False):
+                    try:
+                        self._scroll_to_bottom()
+                    except RuntimeError:
+                        pass
+
+            animate_float(self, 0.0, 1.0, 140, apply, on_finished=done)
+        except RuntimeError:
+            pass
 
     def _on_finished(self, full_text: str, reasoning: str = ""):
         self._flush_timer.stop()
+        self._hide_tool_status()
         _bar = self._message_scroll.verticalScrollBar()
         was_at_bottom = self._main_follow or _bar.value() >= _bar.maximum() - 30
         had_reasoning = bool(self._reasoning_buffer.strip())

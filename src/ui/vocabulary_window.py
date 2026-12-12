@@ -406,6 +406,15 @@ class VocabularyWindow(QWidget):
         self._splitter.setSizes([220, 380])
         outer.addWidget(self._splitter, 1)
 
+        # 空状态提示 + 行删除动画（删除/清空均可撤销）
+        try:
+            from .list_anim import EmptyStateOverlay
+        except ImportError:
+            from src.ui.list_anim import EmptyStateOverlay
+        self._empty_overlay = EmptyStateOverlay(
+            self._list, theme, t('暂无收藏单词'), t('在译文区点击星标即可收藏'))
+        self._row_anim_busy = False
+
         row = QHBoxLayout()
         self._search_edit = QLineEdit()
         self._search_edit.setPlaceholderText(t('搜索原文或译文…'))
@@ -438,6 +447,10 @@ class VocabularyWindow(QWidget):
         self._export_btn.clicked.connect(self._export_json)
         self._clear_btn.clicked.connect(self._clear_all)
         row.addWidget(self._search_edit, 1)
+        self._count_label = QLabel()
+        self._count_label.setStyleSheet(
+            f"color: {theme['text_muted']}; font-size: 12px; padding: 0 4px;")
+        row.addWidget(self._count_label)
         row.addWidget(self._del_btn)
         row.addWidget(self._export_btn)
         row.addWidget(self._clear_btn)
@@ -770,6 +783,35 @@ class VocabularyWindow(QWidget):
         self._trans_plain.clear()
         if self._list.count() > 0:
             self._list.setCurrentRow(0)
+        n = self._list.count()
+        if kw:
+            self._count_label.setText(t('找到 {0} 条记录', n))
+        else:
+            self._count_label.setText(t('共 {0} 条记录', n))
+        self._sync_empty_state(n, bool(kw))
+
+    def _sync_empty_state(self, count: int, searching: bool = False) -> None:
+        ov = getattr(self, '_empty_overlay', None)
+        if ov is None:
+            return
+        if count == 0:
+            if searching:
+                ov.set_text(t('未找到匹配的记录'), t('换个关键词试试'))
+            else:
+                ov.set_text(t('暂无收藏单词'), t('在译文区点击星标即可收藏'))
+        ov.sync(count)
+
+    def _show_undo_toast(self, message: str, items: list) -> None:
+        try:
+            from .toast import UndoToastWidget
+        except ImportError:
+            from src.ui.toast import UndoToastWidget
+
+        def undo():
+            self._vocabulary.restore_items(items)
+            self._reload_list()
+
+        UndoToastWidget.show_message(message, undo)
 
     def _on_selection_changed(
         self, cur: Optional[QListWidgetItem], _prev: Optional[QListWidgetItem]
@@ -798,12 +840,30 @@ class VocabularyWindow(QWidget):
             self.open_in_translator.emit(it.word, it.translation)
 
     def _delete_selected(self) -> None:
-        item = self._list.currentItem()
+        if getattr(self, '_row_anim_busy', False):
+            return
+        row = self._list.currentRow()
+        item = self._list.item(row) if row >= 0 else None
         wkey = self._item_word(item)
         if not wkey:
             return
-        self._vocabulary.remove_item(wkey)
-        self._reload_list()
+        snapshot = self._vocabulary.get_item(wkey)
+        self._row_anim_busy = True
+        theme = get_theme(self._theme_style)
+        try:
+            from .list_anim import fade_remove_row
+        except ImportError:
+            from src.ui.list_anim import fade_remove_row
+
+        def after():
+            self._row_anim_busy = False
+            self._vocabulary.remove_item(wkey)
+            self._reload_list()
+            if snapshot is not None:
+                self._show_undo_toast(t('已删除 {0} 条记录', 1), [snapshot])
+
+        fade_remove_row(self._list, row, after,
+                        text_color=theme['text_primary'])
 
     def _export_json(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -829,8 +889,12 @@ class VocabularyWindow(QWidget):
         )
         if r != QMessageBox.StandardButton.Yes:
             return
+        snapshot = self._vocabulary.list_items()
+        n = len(snapshot)
         self._vocabulary.clear_all()
         self._reload_list()
+        if n:
+            self._show_undo_toast(t('已清空 {0} 条记录', n), snapshot)
 
     def show_window(self) -> None:
         self.update_theme()
@@ -880,6 +944,12 @@ class VocabularyWindow(QWidget):
                 self._bb_article_combo.setCurrentIndex(_i)
                 break
         self._bb_article_combo.blockSignals(False)
+        # 计数与空状态文案随语言刷新（不改列表内容与当前选择）
+        _n = self._list.count()
+        _kw = self._search_edit.text().strip()
+        self._count_label.setText(
+            t('找到 {0} 条记录', _n) if _kw else t('共 {0} 条记录', _n))
+        self._sync_empty_state(_n, bool(_kw))
 
 
     def update_theme(self) -> None:
@@ -909,6 +979,11 @@ class VocabularyWindow(QWidget):
         """
         )
         self._splitter.setStyleSheet(get_splitter_style(theme))
+        if hasattr(self, '_empty_overlay'):
+            self._empty_overlay.set_theme(theme)
+        if hasattr(self, '_count_label'):
+            self._count_label.setStyleSheet(
+                f"color: {theme['text_muted']}; font-size: 12px; padding: 0 4px;")
         self._tts_speak_word_prep.sync_theme_icons()
         self._speak_word_btn.setStyleSheet(
             f"""

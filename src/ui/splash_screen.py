@@ -16,7 +16,13 @@ from PyQt6.QtGui import QPixmap, QColor, QPainter, QFont
 # ── 动画参数 ──────────────────────────────────────────────────
 SCALE_MIN = 0.94             # 缩放下限
 CYCLE_DURATION = 2400        # 单周期毫秒（越大越慢）
-FRAME_INTERVAL = 5           # 帧间隔 ms（200fps）
+try:
+    from .anim_clock import TICK_MS as _TICK_MS
+    from .anim_clock import hold_timer_resolution, release_timer_resolution
+except ImportError:
+    from src.ui.anim_clock import TICK_MS as _TICK_MS
+    from src.ui.anim_clock import hold_timer_resolution, release_timer_resolution
+FRAME_INTERVAL = _TICK_MS    # 帧间隔跟随全局动画时钟（唯一旋钮）
 
 
 class PulsingIcon(QWidget):
@@ -186,7 +192,15 @@ class SplashScreen(QWidget):
     def _start_scale_animation(self):
         """启动缩放脉动定时器"""
         self._scale_start = _time.perf_counter()
+        if not getattr(self, '_scale_res_held', False):
+            self._scale_res_held = True
+            hold_timer_resolution()
         self._scale_timer.start()
+
+    def _release_scale_res(self):
+        if getattr(self, '_scale_res_held', False):
+            self._scale_res_held = False
+            release_timer_resolution()
 
     # ── 生命周期 ────────────────────────────────────────────
 
@@ -204,6 +218,7 @@ class SplashScreen(QWidget):
             self._on_finished_callback = on_finished
 
         self._scale_timer.stop()
+        self._release_scale_res()
         self._icon_widget.set_scale(1.0)
 
         self._dot_timer.stop()
@@ -211,18 +226,20 @@ class SplashScreen(QWidget):
         QTimer.singleShot(250, self._do_fade_out)
 
     def _do_fade_out(self):
-        self._opacity_animation = QPropertyAnimation(self, b"windowOpacity")
-        self._opacity_animation.setDuration(self.FADE_OUT_DURATION)
-        self._opacity_animation.setStartValue(1.0)
-        self._opacity_animation.setEndValue(0.0)
-        self._opacity_animation.setEasingCurve(QEasingCurve.Type.InOutQuad)
-        self._opacity_animation.finished.connect(self._on_fade_out_finished)
-        self._opacity_animation.start()
+        # 高帧率驱动（Qt 内置动画时钟固定 ≈60fps，达不到 120fps 下限）
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        self._opacity_animation = animate_float(
+            self, 1.0, 0.0, self.FADE_OUT_DURATION,
+            self.setWindowOpacity,
+            easing=QEasingCurve.Type.InOutQuad,
+            on_finished=self._on_fade_out_finished)
 
     def _on_fade_out_finished(self):
-        if self._opacity_animation:
-            self._opacity_animation.deleteLater()
-            self._opacity_animation = None
+        # driver 结束后自毁（animate_float 内部 deleteLater），这里只清引用
+        self._opacity_animation = None
         if self in SplashScreen._active_splash:
             SplashScreen._active_splash.remove(self)
         self.close()

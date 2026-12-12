@@ -164,6 +164,33 @@ class WordVocabulary:
         self._schedule_save()
         log_info("单词收藏已清空")
 
+    def restore_items(self, items: List[VocabularyItem]) -> int:
+        """撤销删除/清空：按快照顺序放回（保留 review_count/created_at）。
+
+        已存在的词跳过；恢复的词按快照相对顺序排在列表前部，
+        其余现有词保持原有顺序。返回实际恢复的条数。
+        """
+        if not items:
+            return 0
+        added = 0
+        restored: List[str] = []
+        for it in items:
+            w = (it.word or "").strip()
+            if not w or w in self._items:
+                continue
+            self._items[w] = it
+            restored.append(w)
+            added += 1
+        if restored:
+            rset = set(restored)
+            self._order = restored + [w for w in self._order if w not in rset]
+            while len(self._order) > self.MAX_ITEMS:
+                old = self._order.pop()
+                self._items.pop(old, None)
+            self._schedule_save()
+            log_info(f"单词收藏: 撤销恢复 {added} 条")
+        return added
+
     def search(self, keyword: str) -> List[VocabularyItem]:
         k = (keyword or "").strip().lower()
         if not k:

@@ -34,6 +34,8 @@ try:
     from ..utils.tts import get_tts
     from ..utils.tts_speak_indicator import TtsSpeakPrepareIndicator
     from ..ui.word_popup import show_word_popup, is_english_word, get_word_popup
+    from ..ui.animated_button import AnimatedButton
+    from ..ui.rounded_box import RoundedBoxFrame
 except ImportError:
     from src.utils.theme import (
         get_theme,
@@ -49,6 +51,8 @@ except ImportError:
     from src.utils.tts import get_tts
     from src.utils.tts_speak_indicator import TtsSpeakPrepareIndicator
     from src.ui.word_popup import show_word_popup, is_english_word, get_word_popup
+    from src.ui.animated_button import AnimatedButton
+    from src.ui.rounded_box import RoundedBoxFrame
 
 
 class AnimatedSplitterHandle(QSplitterHandle):
@@ -525,6 +529,7 @@ class TranslatorWindow(QWidget):
 
         # 流式翻译高度调整相关
         self._height_animation = None  # 高度调整动画
+        self._height_driver = None     # 高度动画的高帧率驱动（≈120fps）
         self._last_adjusted_height = 0  # 上一次调整的高度（避免重复调整）
         self._height_adjust_timer = None  # 高度调整定时器（延迟调整，减少频繁更新）
         self._is_streaming = False  # 是否正在流式输出
@@ -1211,7 +1216,7 @@ class TranslatorWindow(QWidget):
         control_layout.addStretch()
 
         # 清空按钮
-        self._clear_btn = QPushButton(t('清空'))
+        self._clear_btn = AnimatedButton(t('清空'))
         self._clear_btn.setFixedHeight(28)
         self._clear_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._clear_btn.setStyleSheet(f"""
@@ -1226,12 +1231,15 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
+            }}
         """)
         self._clear_btn.clicked.connect(self._clear_all)
         control_layout.addWidget(self._clear_btn)
 
         # 翻译按钮
-        self._translate_btn = QPushButton(t('翻译'))
+        self._translate_btn = AnimatedButton(t('翻译'))
         self._translate_btn.setFixedHeight(28)
         self._translate_btn.setMinimumWidth(55)  # 中文55px；英文按文案自适应避免裁切
         self._translate_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1248,6 +1256,9 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['accent_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['accent_color']).darker(112).name()};
+            }}
             QPushButton:focus {{
                 border: 1px solid transparent;
                 outline: none;
@@ -1262,7 +1273,7 @@ class TranslatorWindow(QWidget):
         control_layout.addWidget(self._translate_btn)
 
         # 润色按钮
-        self._polishing_btn = QPushButton(t('润色'))
+        self._polishing_btn = AnimatedButton(t('润色'))
         self._polishing_btn.setFixedHeight(28)
         self._polishing_btn.setMinimumWidth(55)  # 中文55px；英文按文案自适应避免裁切
         self._polishing_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1278,6 +1289,9 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
+            }}
             QPushButton:focus {{
                 border: 1px solid {theme['border_color']};
                 outline: none;
@@ -1292,7 +1306,7 @@ class TranslatorWindow(QWidget):
         control_layout.addWidget(self._polishing_btn)
 
         # 总结按钮
-        self._summarize_btn = QPushButton(t('总结'))
+        self._summarize_btn = AnimatedButton(t('总结'))
         self._summarize_btn.setFixedHeight(28)
         self._summarize_btn.setMinimumWidth(55)  # 中文55px；英文按文案自适应避免裁切
         self._summarize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1307,6 +1321,9 @@ class TranslatorWindow(QWidget):
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
+            }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
             }}
             QPushButton:focus {{
                 border: 1px solid {theme['border_color']};
@@ -1333,8 +1350,8 @@ class TranslatorWindow(QWidget):
         self._splitter.setChildrenCollapsible(False)
 
         # 原文输入区域 - 容器 + 文本框 + 右下角收藏（与译文区悬浮按钮一致）
-        self._input_container = QWidget()
-        self._input_container.setStyleSheet("QWidget { background-color: transparent; border: none; }")
+        self._input_container = RoundedBoxFrame(radius=self._EDIT_BOX_RADIUS)
+        self._input_container.setObjectName("inputBoxContainer")
         input_min_height = 180 if self._fixed_height_mode else 120
         self._input_container.setMinimumHeight(input_min_height)
 
@@ -1345,21 +1362,7 @@ class TranslatorWindow(QWidget):
         self._input_text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self._input_text.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._input_text.setFont(self._create_text_font())
-        self._input_text.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: {theme['bg_secondary']};
-                color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']};
-                /* 不设 border-radius：QSS 圆角生成裁剪遮罩，高度调整后滚动产生截断行残影 */
-                padding: 8px;
-                font-family: {self._FONT_FAMILY_CSS};
-                font-size: {self._font_size}px;
-            }}
-            QTextEdit:focus {{
-                border-color: {theme['accent_color']};
-            }}
-            {get_scrollbar_style(theme)}
-        """)
+        self._input_text.setStyleSheet(self._edit_text_qss(theme))
         self._input_text.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._input_text.customContextMenuRequested.connect(self._show_input_context_menu)
         self._input_text.setAcceptRichText(False)  # 禁用富文本
@@ -1388,7 +1391,7 @@ class TranslatorWindow(QWidget):
         ic_layout.setSpacing(2)
 
         # 朗读按钮（朗读原文）- 与译文朗读按钮同款图标与行为
-        self._speak_input_btn = QPushButton()
+        self._speak_input_btn = AnimatedButton()
         self._speak_input_btn.setObjectName("speakInputBtn")
         self._speak_input_btn.setFixedSize(28, 28)
         self._speak_input_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1417,7 +1420,7 @@ class TranslatorWindow(QWidget):
             self._create_speak_icon,
         )
 
-        self._collect_output_btn = QPushButton()
+        self._collect_output_btn = AnimatedButton()
         self._collect_output_btn.setObjectName("collectOutputBtn")
         self._collect_output_btn.setFixedSize(28, 28)
         self._collect_output_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1444,7 +1447,7 @@ class TranslatorWindow(QWidget):
         ic_layout.addWidget(self._collect_output_btn)
 
         # 截图按钮（与朗读/收藏同栏，截图结果走粘贴识图流程）
-        self._screenshot_btn = QPushButton()
+        self._screenshot_btn = AnimatedButton()
         self._screenshot_btn.setObjectName("screenshotBtn")
         self._screenshot_btn.setFixedSize(28, 28)
         self._screenshot_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1473,9 +1476,10 @@ class TranslatorWindow(QWidget):
         self._input_container.installEventFilter(self)
 
         # 翻译结果显示区域 - 包装在容器中以支持右下角悬浮按钮
-        # 容器仅用于定位，不设置 border-radius 避免裁剪遮罩在子控件滚动时产生残影
-        self._output_container = QWidget()
-        self._output_container.setStyleSheet("QWidget { background-color: transparent; border: none; }")
+        # 容器承担圆角外框与底色（无滚动视口 → 圆角不生成裁剪遮罩）；文本框透明内嵌
+        self._output_container = RoundedBoxFrame(radius=self._EDIT_BOX_RADIUS)
+        self._output_container.setObjectName("outputBoxContainer")
+        self._apply_edit_box_colors(theme)
         # 不使用布局，使用绝对定位放置文本框和悬浮按钮
         # 固定高度模式下译文框高度为360px，否则为180px
         output_min_height = 360 if self._fixed_height_mode else 180
@@ -1495,18 +1499,7 @@ class TranslatorWindow(QWidget):
             Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
         self._output_text.setPlaceholderText(t('翻译结果...'))
-        self._output_text.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: {theme['bg_secondary']};
-                color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']};
-                /* 不设 border-radius：QSS 圆角生成裁剪遮罩，高度调整后滚动产生截断行残影 */
-                padding: 8px;
-                font-family: {self._FONT_FAMILY_CSS};
-                font-size: {self._font_size}px;
-            }}
-            {get_scrollbar_style(theme)}
-        """)
+        self._output_text.setStyleSheet(self._edit_text_qss(theme))
         self._output_text.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._output_text.customContextMenuRequested.connect(self._show_output_context_menu)
         self._output_text.setAcceptRichText(False)  # 禁用富文本
@@ -1539,7 +1532,7 @@ class TranslatorWindow(QWidget):
         self._floating_buttons_layout.setSpacing(2)
 
         # 朗读按钮（朗读译文）- 使用绘制的播放图标
-        self._speak_output_btn = QPushButton()
+        self._speak_output_btn = AnimatedButton()
         self._speak_output_btn.setObjectName("speakOutputBtn")
         self._speak_output_btn.setFixedSize(28, 28)
         self._speak_output_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1569,7 +1562,7 @@ class TranslatorWindow(QWidget):
         )
 
         # 复制按钮 - 使用绘制的复制图标
-        self._copy_output_btn = QPushButton()
+        self._copy_output_btn = AnimatedButton()
         self._copy_output_btn.setObjectName("copyOutputBtn")
         self._copy_output_btn.setFixedSize(28, 28)
         self._copy_output_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1592,7 +1585,7 @@ class TranslatorWindow(QWidget):
         self._floating_buttons_layout.addWidget(self._copy_output_btn)
 
         # 历史记录按钮 - 使用绘制的时钟图标
-        self._history_output_btn = QPushButton()
+        self._history_output_btn = AnimatedButton()
         self._history_output_btn.setObjectName("historyOutputBtn")
         self._history_output_btn.setFixedSize(28, 28)
         self._history_output_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1708,6 +1701,7 @@ class TranslatorWindow(QWidget):
             voc = get_vocabulary()
             if voc.is_collected(word):
                 voc.remove_item(word)
+                self._show_toast(t('已取消收藏'))
             else:
                 paired_src = self._output_paired_source_text.strip()
                 if not paired_src or word != paired_src:
@@ -1720,6 +1714,11 @@ class TranslatorWindow(QWidget):
                     return
                 lang = self._lang_combo.currentData()
                 voc.put_item(word, trans, "" if lang == "自动检测" else lang)
+                self._show_toast(t('已收藏到单词本'))
+                try:
+                    self._collect_output_btn.pulse()
+                except Exception:
+                    pass
             self._refresh_collect_button_state()
         except Exception:
             pass
@@ -2286,6 +2285,9 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
+            }}
         """)
 
         # 更新翻译按钮
@@ -2301,6 +2303,9 @@ class TranslatorWindow(QWidget):
             }}
             QPushButton:hover {{
                 background-color: {theme['accent_hover']};
+            }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['accent_color']).darker(112).name()};
             }}
             QPushButton:focus {{
                 border: 1px solid transparent;
@@ -2325,6 +2330,9 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
+            }}
             QPushButton:focus {{
                 border: 1px solid {theme['border_color']};
                 outline: none;
@@ -2348,6 +2356,9 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
+            }}
             QPushButton:focus {{
                 border: 1px solid {theme['border_color']};
                 outline: none;
@@ -2365,23 +2376,9 @@ class TranslatorWindow(QWidget):
 
         # 更新输入框
         self._input_text.setFont(self._create_text_font())
-        self._input_text.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: {theme['bg_secondary']};
-                color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']};
-                /* 不设 border-radius：QSS 圆角生成裁剪遮罩，高度调整后滚动产生截断行残影 */
-                padding: 8px;
-                font-family: {self._FONT_FAMILY_CSS};
-                font-size: {self._font_size}px;
-            }}
-            QTextEdit:focus {{
-                border-color: {theme['accent_color']};
-            }}
-            {get_scrollbar_style(theme)}
-        """)
+        self._input_text.setStyleSheet(self._edit_text_qss(theme))
 
-        self._input_container.setStyleSheet("QWidget { background-color: transparent; border: none; }")
+        self._apply_edit_box_colors(theme)
         self._input_collect_frame.setStyleSheet(f"""
             QFrame#inputCollectFloatingFrame {{
                 background-color: transparent;
@@ -2390,23 +2387,11 @@ class TranslatorWindow(QWidget):
             }}
         """)
 
-        # 更新输出框容器 - 仅定位用，不渲染
-        self._output_container.setStyleSheet("QWidget { background-color: transparent; border: none; }")
+        # 更新输出框容器 - 自绘圆角外框配色（输入框容器已在上面统一刷新）
 
         # 更新输出框
         self._output_text.setFont(self._create_text_font())
-        self._output_text.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: {theme['bg_secondary']};
-                color: {theme['text_primary']};
-                border: 1px solid {theme['border_color']};
-                /* 不设 border-radius：QSS 圆角生成裁剪遮罩，高度调整后滚动产生截断行残影 */
-                padding: 8px;
-                font-family: {self._FONT_FAMILY_CSS};
-                font-size: {self._font_size}px;
-            }}
-            {get_scrollbar_style(theme)}
-        """)
+        self._output_text.setStyleSheet(self._edit_text_qss(theme))
 
         # 滚动条自身样式优先级高于文本框 QSS，主题切换后强制同步视觉状态
         self._refresh_edit_scrollbar_visuals(force=True)
@@ -2531,6 +2516,17 @@ class TranslatorWindow(QWidget):
             except Exception:
                 pass
 
+    def _show_toast(self, message: str):
+        """轻量成功反馈（复用全局 SimpleToastWidget，2s 自动淡出）。"""
+        try:
+            try:
+                from .toast import SimpleToastWidget
+            except ImportError:
+                from src.ui.toast import SimpleToastWidget
+            SimpleToastWidget.show_message(message)
+        except Exception:
+            pass
+
     def _copy_all_text(self):
         """复制译文（润色差异视图下仅复制最终润色文，不包含删除片段）"""
         clipboard = QApplication.clipboard()
@@ -2538,21 +2534,25 @@ class TranslatorWindow(QWidget):
             _, polished = self._polish_diff_snapshot
             if polished:
                 clipboard.setText(polished)
+                self._show_toast(t('译文已复制到剪贴板'))
             return
         translated_text = self._output_text.toPlainText()
         if translated_text:
             clipboard.setText(translated_text)
+            self._show_toast(t('译文已复制到剪贴板'))
 
     def _copy_output_standard(self):
         """译文框右键「复制」/Ctrl+C：有所选即按所见原样复制选区（含差异红/绿片段）；差异视图无选区时复制全文润色稿。"""
         cursor = self._output_text.textCursor()
         if cursor.hasSelection():
             self._output_text.copy()
+            self._show_toast(t('译文已复制到剪贴板'))
             return
         if self._polish_diff_snapshot:
             _, polished = self._polish_diff_snapshot
             if polished:
                 QApplication.clipboard().setText(polished)
+                self._show_toast(t('译文已复制到剪贴板'))
             return
         self._output_text.copy()
 
@@ -3778,6 +3778,13 @@ class TranslatorWindow(QWidget):
                 self._copy_output_standard()
                 return True
 
+        # 焦点态同步到外框容器（圆角边框的焦点描边由 focused 属性驱动）
+        if (event.type() in (event.Type.FocusIn, event.Type.FocusOut)
+                and hasattr(self, "_input_text")
+                and (obj is self._input_text
+                     or (hasattr(self, "_output_text") and obj is self._output_text))):
+            self._sync_edit_box_focus(obj, event.type() == event.Type.FocusIn)
+
         # 焦点离开原文/译文框：擦除非整数 DPI(如125%)下 :focus 边框残留细线。
         # 安全版：① 去激活/弹层导致的 FocusOut（如点最小化）直接跳过，不在正在消失的
         # 窗口上重绘（旧版同步 repaint 会卡住最小化）；② 只异步刷控件边框一圈 + 父容器
@@ -3903,10 +3910,93 @@ class TranslatorWindow(QWidget):
                 theme = get_theme(self._theme_style)
             except Exception:
                 theme = get_theme()
+            prev_shown = getattr(self, flag_name)
             setattr(self, flag_name, show)
-            sb.setStyleSheet(
-                get_scrollbar_style(theme) if show
-                else get_hidden_scrollbar_style(theme))
+            self._fade_scrollbar(edit_name, sb, theme,
+                                 1.0 if show else 0.0,
+                                 1.0 if prev_shown else 0.0)
+
+    # 滚动条淡入淡出时长（宽度占位恒定，只变透明度 → 不引发文本重排）
+    _SB_FADE_MS = 140
+
+    def _fade_scrollbar(self, edit_name, sb, theme, target, fallback_start):
+        """把滚动条透明度平滑过渡到 target（0=透明占位，1=正常显示）。
+
+        中断续接：从当前实际 alpha 继续，避免快速切换时跳变。
+        每帧只重设滚动条自身的 QSS（8px 宽的小控件），不触碰文本框
+        样式，因此不会引起视口宽度变化或文本重排。
+        """
+        drivers = getattr(self, "_sb_fade_drivers", None)
+        if drivers is None:
+            drivers = self._sb_fade_drivers = {}
+        old = drivers.get(edit_name)
+        if old is not None:
+            try:
+                from .anim_clock import stop_driver
+            except ImportError:
+                from src.ui.anim_clock import stop_driver
+            stop_driver(old)
+        alpha_attr = "_sb_alpha_" + edit_name
+        start = getattr(self, alpha_attr, fallback_start)
+
+        def apply(a):
+            setattr(self, alpha_attr, a)
+            try:
+                sheet = (get_scrollbar_style(theme, a) if a > 0.001
+                         else get_hidden_scrollbar_style(theme))
+                # 垂直留出圆角半径，避免滚动条轨道顶到容器圆角外
+                sheet += (f"\nQScrollBar:vertical {{ "
+                          f"margin: {self._EDIT_BOX_RADIUS}px 0px; }}\n")
+                sb.setStyleSheet(sheet)
+            except RuntimeError:
+                pass
+
+        if abs(start - target) < 0.01:
+            apply(target)
+            drivers.pop(edit_name, None)
+            return
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        drivers[edit_name] = animate_float(
+            self, start, target, self._SB_FADE_MS, apply)
+
+    # 原文/译文盒圆角半径。圆角画在「容器」上：容器没有滚动视口，QSS 圆角
+    # 不会生成裁剪遮罩；文本框自身透明无边框，滚动/高度动画不经过遮罩，
+    # 规避历史上「圆角遮罩 + 高度调整后滚动 → 截断行残影」的问题。
+    # 半径取 6（用户定稿：10 弧度偏大已回退）。已知取舍：1 物理像素描边在
+    # 45° 处 footprint √2 像素（两半像素），小半径下该段占弧比例大、近看
+    # 略有折角感；属像素网格几何必然，不再为平滑加大半径。
+    _EDIT_BOX_RADIUS = 6
+    _EDIT_BOX_BORDER = 1
+
+    def _apply_edit_box_colors(self, theme):
+        """原文/译文外框（自绘圆角盒）配色：底色/描边/焦点描边。"""
+        for container in (self._input_container, self._output_container):
+            container.set_box_colors(theme['bg_secondary'],
+                                     theme['border_color'],
+                                     theme['accent_color'])
+
+    def _edit_text_qss(self, theme) -> str:
+        """文本框自身：透明无边框，底色/圆角交给容器；滚动条视觉另由淡入淡出接管。"""
+        return f"""
+            QTextEdit {{
+                background-color: transparent;
+                color: {theme['text_primary']};
+                border: none;
+                padding: 8px;
+                font-family: {self._FONT_FAMILY_CSS};
+                font-size: {self._font_size}px;
+            }}
+            {get_scrollbar_style(theme)}
+        """
+
+    def _sync_edit_box_focus(self, edit, focused: bool):
+        """把文本框焦点态同步到外框容器（自绘圆角盒的焦点描边）。"""
+        container = (self._input_container if edit is self._input_text
+                     else self._output_container)
+        container.set_box_focused(focused)
 
     def _update_output_layout(self):
         """更新输出区域的布局（文本框和悬浮按钮位置）"""
@@ -3914,8 +4004,11 @@ class TranslatorWindow(QWidget):
             container_width = self._output_container.width()
             container_height = self._output_container.height()
 
-            # 更新文本框大小（填充整个容器）
-            self._output_text.setGeometry(0, 0, container_width, container_height)
+            # 更新文本框大小（内缩 1px 嵌在容器圆角边框内）
+            self._output_text.setGeometry(
+                self._EDIT_BOX_BORDER, self._EDIT_BOX_BORDER,
+                container_width - 2 * self._EDIT_BOX_BORDER,
+                container_height - 2 * self._EDIT_BOX_BORDER)
 
             # 更新悬浮按钮位置（右下角，留出一定边距）
             button_width = self._floating_buttons_frame.width()
@@ -3937,7 +4030,9 @@ class TranslatorWindow(QWidget):
         try:
             cw = self._input_container.width()
             ch = self._input_container.height()
-            self._input_text.setGeometry(0, 0, cw, ch)
+            self._input_text.setGeometry(
+                self._EDIT_BOX_BORDER, self._EDIT_BOX_BORDER,
+                cw - 2 * self._EDIT_BOX_BORDER, ch - 2 * self._EDIT_BOX_BORDER)
             bw = self._input_collect_frame.width()
             bh = self._input_collect_frame.height()
             margin = 6
@@ -4024,6 +4119,9 @@ class TranslatorWindow(QWidget):
             QPushButton:hover {{
                 background-color: {theme['accent_hover']};
             }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['accent_color']).darker(112).name()};
+            }}
             QPushButton:focus {{
                 border: 1px solid transparent;
                 outline: none;
@@ -4046,6 +4144,9 @@ class TranslatorWindow(QWidget):
             }}
             QPushButton:hover {{
                 background-color: {theme['button_hover']};
+            }}
+            QPushButton:pressed {{
+                background-color: {QColor(theme['button_hover']).darker(112).name()};
             }}
             QPushButton:focus {{
                 border: 1px solid {theme['border_color']};
@@ -4081,6 +4182,14 @@ class TranslatorWindow(QWidget):
 
     def _execute_default_function(self):
         """执行当前选中的默认功能"""
+        # 键盘触发也给对应按钮一次按压弹跳反馈
+        btn = {
+            'translate': self._translate_btn,
+            'polishing': self._polishing_btn,
+            'summarize': self._summarize_btn,
+        }.get(self._default_function)
+        if btn is not None:
+            btn.pulse()
         if self._default_function == 'translate':
             self._start_translation()
         elif self._default_function == 'polishing':
@@ -4157,7 +4266,9 @@ class TranslatorWindow(QWidget):
         if self._height_adjust_timer and self._height_adjust_timer.isActive():
             self._height_adjust_timer.stop()
         from PyQt6.QtCore import QPropertyAnimation
-        if self._height_animation and self._height_animation.state() == QPropertyAnimation.State.Running:
+        if self._height_driver and self._height_driver.is_running():
+            self._height_driver.stop()
+        elif self._height_animation and self._height_animation.state() == QPropertyAnimation.State.Running:
             self._height_animation.stop()
 
         # 恢复滚动条显示（内部会解锁原文框高度并设置 stretch factor 为 (0,1)）
@@ -4738,9 +4849,17 @@ class TranslatorWindow(QWidget):
                 self._height_animation = QPropertyAnimation(self, b"size")
                 self._height_animation.setDuration(150)
                 self._height_animation.setEasingCurve(QEasingCurve.Type.OutQuad)
+                # 高帧率驱动：Qt 内置动画时钟固定 ≈60fps，流式长高会显顿
+                try:
+                    from .anim_clock import PreciseAnimDriver
+                except ImportError:
+                    from src.ui.anim_clock import PreciseAnimDriver
+                self._height_driver = PreciseAnimDriver(self._height_animation, self)
 
-            # 检查动画是否正在运行
-            animation_running = self._height_animation.state() == QPropertyAnimation.State.Running
+            # 检查动画是否正在运行（手动驱动下动画处于 Paused 态，
+            # 不能用 state()==Running 判断，以 driver 为准）
+            animation_running = bool(
+                self._height_driver and self._height_driver.is_running())
 
             # 如果动画正在运行
             if animation_running:
@@ -4759,7 +4878,10 @@ class TranslatorWindow(QWidget):
                 if height_diff < 30:
                     return
                 # 差异较大，停止动画重新开始
-                self._height_animation.stop()
+                if self._height_driver:
+                    self._height_driver.stop()
+                else:
+                    self._height_animation.stop()
 
             current_size = self.size()
             target_size = QSize(self.width(), target_height)
@@ -4778,7 +4900,10 @@ class TranslatorWindow(QWidget):
 
             self._height_animation.setStartValue(current_size)
             self._height_animation.setEndValue(target_size)
-            self._height_animation.start()
+            if self._height_driver:
+                self._height_driver.start()
+            else:
+                self._height_animation.start()
 
             # 动画完成后：恢复 stretch factor 并确保分割条正确
             def on_animation_done():
@@ -4878,7 +5003,9 @@ class TranslatorWindow(QWidget):
                 self._height_adjust_timer = None
 
             from PyQt6.QtCore import QPropertyAnimation
-            if self._height_animation and self._height_animation.state() == QPropertyAnimation.State.Running:
+            if self._height_driver and self._height_driver.is_running():
+                self._height_driver.stop()
+            elif self._height_animation and self._height_animation.state() == QPropertyAnimation.State.Running:
                 self._height_animation.stop()
 
             # 恢复滚动条显示
@@ -5073,7 +5200,9 @@ class TranslatorWindow(QWidget):
 
             # 停止正在进行的高度调整动画
             from PyQt6.QtCore import QPropertyAnimation
-            if self._height_animation and self._height_animation.state() == QPropertyAnimation.State.Running:
+            if self._height_driver and self._height_driver.is_running():
+                self._height_driver.stop()
+            elif self._height_animation and self._height_animation.state() == QPropertyAnimation.State.Running:
                 self._height_animation.stop()
 
             # 停止高度调整定时器

@@ -322,7 +322,7 @@ class _AttachmentChip(QWidget):
         self._del.setStyleSheet(
             f"#chatAttachRemove {{ background: {th['bg_color']}; color: {th['text_secondary']}; "
             f"border: 1px solid {th['border_color']}; border-radius: {_T.pill(16)}px; "
-            f"font-size: 9px; padding: 0; }}"
+            f"font-size: {_T.TYPE_MICRO}px; padding: 0; }}"
             f"#chatAttachRemove:hover {{ color: {th['text_primary']}; "
             f"background: {th['button_hover']}; }}")
 

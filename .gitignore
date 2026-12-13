@@ -60,7 +60,7 @@ Thumbs.db
 desktop.ini
 
 # ---------- 回归测试与工具脚本：入库 ----------
-# scripts/ 与 test_*.py 不再忽略：README 与 CI 都依赖它们，
+# scripts/ 与 test_*.py 不再忽略：README 与本地回归都依赖它们，
 # 忽略会导致新克隆按文档走不通。只忽略临时产物。
 scripts/_trash/
 _cleanup_bak/

@@ -637,7 +637,7 @@ class HistoryWindow(QWidget):
         self._copy_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {contrast_text_on(theme['accent_color'])};
                 border: none;
                 border-radius: {_T.R_SMALL}px;
                 padding: 6px 12px;
@@ -973,7 +973,7 @@ class HistoryWindow(QWidget):
         self._copy_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {contrast_text_on(theme['accent_color'])};
                 border: none;
                 border-radius: {_T.R_SMALL}px;
                 padding: 6px 12px;

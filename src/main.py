@@ -1904,7 +1904,7 @@ class SettingsDialog(QWidget):
                 border: 1px solid {t['border_color']};
                 border-radius: {_T.R_WIN}px;
                 margin-top: 20px;
-                padding: 10px 8px 8px 8px;
+                padding: 12px 8px 8px 8px;
                 background-color: {t['bg_secondary']};
             }}
             QGroupBox::title {{
@@ -2181,7 +2181,7 @@ class SettingsDialog(QWidget):
             /* 保存按钮 */
             QPushButton#saveBtn {{
                 background-color: {t['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(t['accent_color'])};
                 border: none;
                 border-radius: {_T.R_CTRL}px;
                 padding: 0 20px;

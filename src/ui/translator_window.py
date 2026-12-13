@@ -1272,7 +1272,7 @@ class TranslatorWindow(QWidget):
         self._translate_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
                 border: 1px solid transparent;
                 border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
@@ -2379,7 +2379,7 @@ class TranslatorWindow(QWidget):
         self._translate_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
                 border: 1px solid transparent;
                 border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
@@ -4242,7 +4242,7 @@ class TranslatorWindow(QWidget):
         selected_style = f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
                 border: 1px solid transparent;
                 border-radius: {_T.R_SMALL}px;
                 padding: 0 8px;
@@ -4260,7 +4260,7 @@ class TranslatorWindow(QWidget):
             }}
             QPushButton:disabled {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
             }}
         """
 

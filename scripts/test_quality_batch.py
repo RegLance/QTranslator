@@ -444,13 +444,6 @@ check('H9 node.exe 已放回仓库(跟踪+在磁盘+未被忽略)',
       _git2('ls-files', 'native/node/win-x64/node.exe').stdout.strip() != ''
       and _os.path.exists(_os.path.join(ROOT, 'native', 'node', 'win-x64', 'node.exe'))
       and _git2('check-ignore', '-q', 'native/node/win-x64/node.exe').returncode != 0)
-_ci_p = _os.path.join(ROOT, '.github', 'workflows', 'ci.yml')
-_ci = open(_ci_p, encoding='utf-8').read() if _os.path.exists(_ci_p) else ''
-check('H10 CI 覆盖四套回归',
-      all(t in _ci for t in ('test_ux_batch.py', 'test_settings_ui.py',
-                             'test_quality_batch.py', 'test_focus_edges.py'))
-      and 'windows-latest' in _ci and 'compileall' in _ci)
-
 # -- Node 运行时获取路径（H11/H12）------------------------------------------
 _prep = _os.path.join(ROOT, 'scripts', 'prepare_node_runtime.py')
 _prep_src = open(_prep, encoding='utf-8').read() if _os.path.exists(_prep) else ''

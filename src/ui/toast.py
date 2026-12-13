@@ -164,7 +164,7 @@ class SimpleToastWidget(FadeableToastBase):
         icon_label = QLabel("✓")
         icon_label.setStyleSheet(f"""
             QLabel {{
-                color: #ffffff;
+                color: {_T.contrast_text_on(bg_color)};
                 font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 background-color: transparent;
@@ -176,7 +176,7 @@ class SimpleToastWidget(FadeableToastBase):
         msg_label = QLabel(message)
         msg_label.setStyleSheet(f"""
             QLabel {{
-                color: #ffffff;
+                color: {_T.contrast_text_on(bg_color)};
                 font-size: {_T.TYPE_BODY}px;
                 background-color: transparent;
             }}
@@ -241,7 +241,7 @@ class ToastWidget(FadeableToastBase):
         title_label = QLabel(f"{icon} {title}")
         title_label.setStyleSheet(f"""
             QLabel {{
-                color: #ffffff;
+                color: {_T.contrast_text_on(bg_color)};
                 font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
             }}
@@ -252,7 +252,7 @@ class ToastWidget(FadeableToastBase):
         msg_label = QLabel(message)
         msg_label.setStyleSheet(f"""
             QLabel {{
-                color: #ffffff;
+                color: {_T.contrast_text_on(bg_color)};
                 font-size: {_T.TYPE_CAPTION}px;
             }}
         """)
@@ -334,7 +334,7 @@ class UndoToastWidget(FadeableToastBase):
         self._undo_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
                 border: none;
                 border-radius: {_T.R_SMALL}px;
                 padding: 4px 12px;

@@ -1787,7 +1787,7 @@ class ChatWindow(QWidget):
             #emptyChip {{
                 background-color: {bg2}; color: {text2};
                 border: 1px solid {border}; border-radius: {_T.pill(14)}px;
-                padding: 6px 14px; font-size: {_T.TYPE_BODY}px;
+                padding: 6px 16px; font-size: {_T.TYPE_BODY}px;
             }}
             #emptyChip:hover {{ border-color: {accent}; color: {accent}; }}
         """)

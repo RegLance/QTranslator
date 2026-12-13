@@ -124,7 +124,7 @@ class ReminderPopup(QWidget):
         self._ok_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
-                color: #ffffff;
+                color: {_T.contrast_text_on(theme['accent_color'])};
                 border: none;
                 border-radius: {_T.R_CTRL}px;
                 padding: 6px 18px;

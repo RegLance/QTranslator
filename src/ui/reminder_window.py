@@ -976,7 +976,7 @@ class ReminderWindow(QWidget):
     def _primary_btn_style(theme: dict) -> str:
         return f"""
             QPushButton {{
-                background-color: {theme['accent_color']}; color: #ffffff;
+                background-color: {theme['accent_color']}; color: {_T.contrast_text_on(theme['accent_color'])};
                 border: none; border-radius: {_T.R_CTRL}px; padding: 8px 20px;
                 font-size: {_T.TYPE_BODY}px; font-weight: bold;
             }}

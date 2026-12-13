@@ -31,11 +31,11 @@ a = Analysis(
     binaries=_mcp_binaries,
     datas=[
         # 添加 native 目录 - 包含 selection-hook Node.js 服务和嵌入式 Node.js 运行时
-        ("D:/QTranslator/native", "native"),
+        (str(project_root / "native"), "native"),
         # 添加 assets 目录 - 包含应用图标
-        ("D:/QTranslator/assets", "assets"),
+        (str(project_root / "assets"), "assets"),
         # UI 内置资产 - 服务商品牌标识（src/ui/assets/providers）
-        ("D:/QTranslator/src/ui/assets", "src/ui/assets"),
+        (str(project_root / "src" / "ui" / "assets"), "src/ui/assets"),
     ] + _mcp_datas,
     hiddenimports=[
         "PyQt6.QtCore",
@@ -141,7 +141,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon="D:/QTranslator/assets/icon.ico",  # 应用图标
+    icon=str(project_root / "assets" / "icon.ico"),  # 应用图标
 )
 
 coll = COLLECT(

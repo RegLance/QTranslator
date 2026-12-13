@@ -143,8 +143,8 @@ class SelectionToolbar(QWidget):
                 background: transparent; color: {text1}; border: none;
                 border-radius: {_T.R_CTRL}px; padding: 4px 8px; font-size: {_T.TYPE_BODY}px;
             }}
-            QPushButton:hover {{ background-color: {accent}; color: #ffffff; }}
-            QPushButton:pressed {{ background-color: {accent_hover}; color: #ffffff; }}
+            QPushButton:hover {{ background-color: {accent}; color: {_T.contrast_text_on(accent)}; }}
+            QPushButton:pressed {{ background-color: {accent_hover}; color: {_T.contrast_text_on(accent_hover)}; }}
         """
 
     # ------------------------------------------------------------------

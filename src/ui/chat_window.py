@@ -35,15 +35,42 @@ except ImportError:
     from src.ui.anim_clock import (TICK_MS as _ANIM_TICK_MS, hold_timer_resolution,
                                    release_timer_resolution)
 from PyQt6.QtGui import (QCursor, QIcon, QPainter, QPen, QColor,
-                         QPainterPath)
+                         QPainterPath, QImage, QPixmap)
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QTextBrowser, QPlainTextEdit, QMenu, QFrame,
-    QToolButton, QInputDialog, QSplitter, QSplitterHandle, QStyle,
+    QToolButton, QInputDialog, QSplitter, QSplitterHandle, QStyle, QLineEdit,
     QStyledItemDelegate, QStyleOptionViewItem, QMessageBox, QCheckBox,
     QScrollBar, QScrollArea, QAbstractButton, QAbstractSlider,
-    QAbstractScrollArea, QSizePolicy,
+    QAbstractScrollArea, QSizePolicy, QFileDialog,
 )
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
+try:
+    from .list_anim import fade_remove_row
+except ImportError:
+    from src.ui.list_anim import fade_remove_row
+
+try:
+    from .chat_images import (
+        AttachmentStrip, ChatInputEdit, ThumbLabel, ImagePreviewDialog,
+        exec_preview_with_fade,
+        MAX_ATTACHMENTS, build_content, content_text, content_image_count,
+        estimate_content_tokens, message_images, has_images_in,
+        save_attachment, load_image, image_error_hint, make_attach_icon,
+        BUBBLE_THUMB_MAX,
+    )
+except ImportError:
+    from src.ui.chat_images import (
+        AttachmentStrip, ChatInputEdit, ThumbLabel, ImagePreviewDialog,
+        exec_preview_with_fade,
+        MAX_ATTACHMENTS, build_content, content_text, content_image_count,
+        estimate_content_tokens, message_images, has_images_in,
+        save_attachment, load_image, image_error_hint, make_attach_icon,
+        BUBBLE_THUMB_MAX,
+    )
 
 try:
     from ..config import get_config, APP_NAME
@@ -348,7 +375,9 @@ def estimate_tokens(text: str) -> int:
 
 
 def _estimate_api_tokens(messages: List[Dict[str, Any]]) -> int:
-    return sum(estimate_tokens(str(m.get('content') or '')) + 4 for m in messages)
+    """估算上下文 token：图片按固定成本计，绝不把 base64 当文本估算"""
+    return sum(estimate_content_tokens(m.get('content'), estimate_tokens) + 4
+               for m in messages)
 
 
 class ChatWorker(QThread):
@@ -443,7 +472,7 @@ class ChatWorker(QThread):
         acc = 0
         for i in range(len(history) - 1, -1, -1):
             kept = len(history) - keep_from
-            t = estimate_tokens(json.dumps(history[i], ensure_ascii=False))
+            t = estimate_content_tokens(history[i].get('content'), estimate_tokens)
             if kept >= MIN_KEEP_RECENT and acc + t > keep_budget:
                 break
             acc += t
@@ -475,7 +504,13 @@ class ChatWorker(QThread):
         lines.append("新增对话：")
         for m in messages:
             role_label = "用户" if m.get('role') == 'user' else "助手"
-            lines.append(f"{role_label}: {m.get('content', '')}")
+            # 多模态消息只取文本段摘要；图片以 [图片 N 张] 标记，
+            # 不把 base64 塞进摘要请求（既超长又无意义）
+            body = content_text(m.get('content', ''))
+            n_img = content_image_count(m.get('content'))
+            if n_img:
+                body = (body + '\n' if body else '') + t('[图片 {0} 张]', n_img)
+            lines.append(f"{role_label}: {body}")
         try:
             resp = client.chat.completions.create(
                 model=self._model,
@@ -702,6 +737,17 @@ class ChatWorker(QThread):
         self.finished_ok.emit(answer, self._reasoning_full)
 
 
+class _InlineRenameEdit(QLineEdit):
+    """会话列表行内重命名编辑框：Esc 取消（cancelled 信号）。"""
+    cancelled = pyqtSignal()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+            return
+        super().keyPressEvent(event)
+
+
 class SessionItemDelegate(QStyledItemDelegate):
     """会话条目绘制：QSS 负责底色/边框/文字，这里只在条目右侧叠加垃圾桶删除图标（垂直居中）"""
 
@@ -710,6 +756,27 @@ class SessionItemDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
+        # 选中态微动画：accent 淡底 + 左侧 2px 竖条滑到选中行（清单 7）
+        if index.row() == getattr(self, '_sel_row', -1):
+            from PyQt6.QtCore import QRectF
+            th = get_theme()
+            acc = QColor(th['accent_color'])
+            p = getattr(self, '_sel_p', 1.0)
+            bgc = QColor(acc)
+            bgc.setAlphaF(0.10 * p)
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(bgc)
+            painter.drawRoundedRect(option.rect.adjusted(2, 1, -2, -1), 6, 6)
+            bar_y = getattr(self, '_bar_y', None)
+            if bar_y is not None:
+                painter.setClipRect(option.rect)
+                painter.setBrush(acc)
+                bh = 16
+                painter.drawRoundedRect(
+                    QRectF(option.rect.left() + 3, bar_y + (option.rect.height() - bh) / 2.0, 2, bh), 1, 1)
+            painter.restore()
         # QPalette.text 是方法（返回 QBrush），必须 text() 调用，
         # 直接 .text 拿到的是绑定方法对象，运行期 AttributeError 崩溃
         color = QColor(option.palette.text().color())
@@ -1283,7 +1350,7 @@ class ChatWindow(QWidget):
         title_layout.addStretch()
 
         # 最小化 / 最大化 / 关闭按钮（与翻译窗口完全一致：22x22 圆形 hover）
-        self._minimize_btn = QPushButton("─")
+        self._minimize_btn = AnimatedButton("─")
         self._minimize_btn.setObjectName("chatMinimizeBtn")
         self._minimize_btn.setFixedSize(22, 22)
         self._minimize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1292,7 +1359,7 @@ class ChatWindow(QWidget):
         self._minimize_btn.clicked.connect(self._on_minimize_clicked)
         title_layout.addWidget(self._minimize_btn)
 
-        self._maximize_btn = QPushButton("□")
+        self._maximize_btn = AnimatedButton("□")
         self._maximize_btn.setObjectName("chatMaximizeBtn")
         self._maximize_btn.setFixedSize(22, 22)
         self._maximize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1301,7 +1368,7 @@ class ChatWindow(QWidget):
         self._maximize_btn.clicked.connect(self._toggle_maximize)
         title_layout.addWidget(self._maximize_btn)
 
-        self._close_btn = QPushButton("×")
+        self._close_btn = AnimatedButton("×")
         self._close_btn.setObjectName("chatCloseBtn")
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1325,7 +1392,7 @@ class ChatWindow(QWidget):
         side.setContentsMargins(10, 10, 8, 10)
         side.setSpacing(8)
 
-        self._new_session_btn = QPushButton(t('＋ 新建对话'))
+        self._new_session_btn = AnimatedButton(t('＋ 新建对话'))
         self._new_session_btn.setObjectName("newSessionBtn")
         self._new_session_btn.setMinimumHeight(36)
         self._new_session_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1339,6 +1406,7 @@ class ChatWindow(QWidget):
         self._session_list.itemClicked.connect(self._on_session_item_clicked)
         # 垃圾桶删除按钮等条目装饰由委托绘制（文字/边框仍走 QSS）
         self._session_list.setItemDelegate(SessionItemDelegate(self._session_list))
+        self._session_list.currentRowChanged.connect(self._animate_session_selection)
         side.addWidget(self._session_list, 1)
 
         self._splitter.addWidget(self._side_panel)
@@ -1379,7 +1447,7 @@ class ChatWindow(QWidget):
         self._mcp_btn.setMenu(self._mcp_menu)
         top_bar.addWidget(self._mcp_btn)
 
-        self._clear_ctx_btn = QPushButton(t('清空上下文'))
+        self._clear_ctx_btn = AnimatedButton(t('清空上下文'))
         self._clear_ctx_btn.setObjectName("clearCtxBtn")
         self._clear_ctx_btn.setMinimumHeight(28)
         self._clear_ctx_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1438,7 +1506,12 @@ class ChatWindow(QWidget):
         self._input_resize_handle.setCursor(Qt.CursorShape.SizeVerCursor)
         input_box_layout.addWidget(self._input_resize_handle)
 
-        self._input_edit = QPlainTextEdit()
+        # 待发送图片缩略图条（有附件时才显示，位于输入框上方）
+        self._attach_strip = AttachmentStrip(self._input_box)
+        self._attach_strip.changed.connect(self._update_attach_state)
+        input_box_layout.addWidget(self._attach_strip)
+
+        self._input_edit = ChatInputEdit()
         self._input_edit.setObjectName("chatInput")
         # 显式 IBeam 文本光标（悬停逻辑不覆盖这里，防止被窗口边缘光标切换污染）
         self._input_edit.setCursor(Qt.CursorShape.IBeamCursor)
@@ -1446,6 +1519,9 @@ class ChatWindow(QWidget):
         # 初始高度 64px（与原设计一致）；发送图标悬浮覆盖右下角，不预留专属空间
         self._input_edit.setFixedHeight(64)
         self._input_edit.installEventFilter(self)
+        # 粘贴图片 / 拖拽图片文件 → 进缩略图条（不插入富文本）
+        self._input_edit.image_pasted.connect(self._attach_image)
+        self._input_edit.files_dropped.connect(self._attach_files)
         input_box_layout.addWidget(self._input_edit)
         self._input_resize_handle.attach(self._input_edit)
         # 滚动条闲时淡显隐（与翻译窗同套行为；chat 自定义 QSS 用 alpha builder）
@@ -1459,16 +1535,19 @@ class ChatWindow(QWidget):
         self._message_scroll.viewport().installEventFilter(self)
 
         # 发送图标按钮：浮于输入框右下角（不进布局，Resize 时定位）
-        try:
-            from .animated_button import AnimatedButton
-        except ImportError:
-            from src.ui.animated_button import AnimatedButton
         self._send_btn = AnimatedButton(self._input_box)
         self._send_btn.setObjectName("sendBtn")
         self._send_btn.setFixedSize(30, 30)
         self._send_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._send_btn.setToolTip(t('发送'))
         self._send_btn.clicked.connect(lambda: self.send_message())
+        # 图片附件按钮：浮于输入框左下角（与发送图标对称）
+        self._attach_btn = AnimatedButton(self._input_box)
+        self._attach_btn.setObjectName("attachBtn")
+        self._attach_btn.setFixedSize(30, 30)
+        self._attach_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._attach_btn.setToolTip(t('添加图片（也可 Ctrl+V 粘贴或拖拽图片文件）'))
+        self._attach_btn.clicked.connect(self._on_attach_clicked)
         self._input_box.installEventFilter(self)
 
         input_bar.addWidget(self._input_box, 1)
@@ -1512,6 +1591,13 @@ class ChatWindow(QWidget):
 
 
     def _apply_theme(self):
+        try:
+            from .anim_clock import crossfade_repaint
+        except ImportError:
+            from src.ui.anim_clock import crossfade_repaint
+        crossfade_repaint(self, self._apply_theme_impl)
+
+    def _apply_theme_impl(self):
         self._theme = get_theme(self._config.get('theme.popup_style', 'dark'))
         t = self._theme
         _chip = getattr(self, '_tool_chip', None)
@@ -1584,7 +1670,7 @@ class ChatWindow(QWidget):
                 padding: 8px 12px; border-radius: {_T.R_CARD}px; margin: 1px 2px;
                 color: {item_text};
             }}
-            #sessionList::item:selected {{ background-color: transparent; color: {item_text}; border: 1px solid {text2}; }}
+            #sessionList::item:selected {{ background-color: transparent; color: {item_text}; border: none; }}
             #sessionList::item:hover:!selected {{ border: 1px solid {border}; }}
             #sessionList QScrollBar:vertical {{
                 background: transparent; width: 6px; margin: 2px;
@@ -1695,6 +1781,15 @@ class ChatWindow(QWidget):
             #emptyTitle {{
                 color: {text1}; font-size: {_T.TYPE_DISPLAY}px; font-weight: 700; background: transparent;
             }}
+            #emptyHint {{
+                color: {text2}; font-size: {_T.TYPE_CAPTION}px; background: transparent;
+            }}
+            #emptyChip {{
+                background-color: {bg2}; color: {text2};
+                border: 1px solid {border}; border-radius: {_T.pill(14)}px;
+                padding: 6px 14px; font-size: {_T.TYPE_BODY}px;
+            }}
+            #emptyChip:hover {{ border-color: {accent}; color: {accent}; }}
         """)
         self._input_edit.setStyleSheet(f"""
             #chatInput {{
@@ -1722,6 +1817,21 @@ class ChatWindow(QWidget):
             #sendBtn:pressed {{ background-color: {t['button_hover']}; }}
             #sendBtn:disabled {{ background-color: transparent; }}
         """)
+        self._attach_btn.setStyleSheet(f"""
+            #attachBtn {{
+                background-color: transparent; border: none;
+                border-radius: {_T.pill(30)}px;
+            }}
+            #attachBtn:hover {{ background-color: {t['button_hover']}; }}
+            #attachBtn:pressed {{ background-color: {t['button_hover']}; }}
+            #attachBtn:disabled {{ background-color: transparent; }}
+        """)
+        self._attach_icon = make_attach_icon(text1)
+        self._attach_icon_disabled = make_attach_icon(border)
+        self._attach_btn.setIconSize(QSize(18, 18))
+        self._attach_btn.setIcon(
+            self._attach_icon if self._attach_btn.isEnabled() else self._attach_icon_disabled)
+        self._attach_strip.set_theme(t)
         self._input_resize_handle.setStyleSheet(f"""
             #inputResizeHandle {{ background: transparent; }}
             #inputResizeHandle:hover {{ background: {border}; border-radius: {_T.pill(6)}px; }}
@@ -2140,6 +2250,10 @@ class ChatWindow(QWidget):
             and (self._input_edit.isAncestorOf(obj)
                  or obj is self._input_edit
                  or obj is self._send_btn
+                 or obj is getattr(self, '_attach_btn', None)
+                 or obj is getattr(self, '_attach_strip', None)
+                 or (getattr(self, '_attach_strip', None) is not None
+                     and self._attach_strip.isAncestorOf(obj))
                  or obj is self._input_resize_handle)
         )
         is_hover_target = (is_child or obj is self._input_edit) and not has_own_cursor
@@ -2190,13 +2304,17 @@ class ChatWindow(QWidget):
     # 发送图标按钮
     # ------------------------------------------------------------------
     def _position_send_btn(self):
-        """发送图标按钮固定在输入框右下角"""
+        """发送图标固定在输入框右下角，图片附件图标固定在左下角"""
         w = self._input_box.width()
         h = self._input_box.height()
         bw = self._send_btn.width()
         bh = self._send_btn.height()
         self._send_btn.move(w - bw - 8, h - bh - 6)
         self._send_btn.raise_()
+        ab = getattr(self, '_attach_btn', None)
+        if ab is not None:
+            ab.move(8, h - ab.height() - 6)
+            ab.raise_()
 
     # ------------------------------------------------------------------
     # 气泡拖动选择自动滚动
@@ -2257,11 +2375,87 @@ class ChatWindow(QWidget):
         return QIcon(pm)
 
     def _set_send_enabled(self, enabled: bool):
-        """发送按钮启用/禁用（图标随状态切换，禁用态变淡）"""
+        """发送/附件按钮启用禁用（图标随状态切换，禁用态变淡）"""
         self._send_btn.setEnabled(enabled)
         if hasattr(self, '_send_icon'):
             self._send_btn.setIcon(
                 self._send_icon if enabled else self._send_icon_disabled)
+        ab = getattr(self, '_attach_btn', None)
+        if ab is not None:
+            ab.setEnabled(enabled)
+            if hasattr(self, '_attach_icon'):
+                ab.setIcon(self._attach_icon if enabled else self._attach_icon_disabled)
+
+    # ------------------------------------------------------------------
+    # 图片附件
+    # ------------------------------------------------------------------
+    def _update_attach_state(self):
+        """附件数变化时刷新按钮提示"""
+        n = self._attach_strip.count()
+        self._attach_btn.setToolTip(
+            t('已添加 {0} 张图片（最多 {1} 张）', n, MAX_ATTACHMENTS) if n
+            else t('添加图片（也可 Ctrl+V 粘贴或拖拽图片文件）'))
+
+    def _attach_image(self, image):
+        """收到一张图片（粘贴/截图/选择文件）→ 进缩略图条"""
+        if image is None or image.isNull():
+            return
+        if self._worker and self._worker.isRunning():
+            return
+        if not self._attach_strip.add_image(image):
+            self._show_tool_status(
+                t('最多同时发送 {0} 张图片', MAX_ATTACHMENTS)
+                if self._attach_strip.count() >= MAX_ATTACHMENTS
+                else t('图片无效，无法添加'))
+            return
+        self._input_edit.setFocus()
+
+    def _attach_files(self, paths):
+        if self._worker and self._worker.isRunning():
+            return
+        if self._attach_strip.add_files(paths):
+            self._input_edit.setFocus()
+
+    def _on_attach_clicked(self):
+        """附件按钮菜单：选择文件 / 粘贴剪贴板 / 截图"""
+        if self._worker and self._worker.isRunning():
+            return
+        menu = QMenu(self)
+        menu.addAction(t('选择图片文件…'), self._pick_image_files)
+        menu.addAction(t('粘贴剪贴板图片'), self._paste_clipboard_image)
+        menu.addAction(t('截图'), self._capture_screenshot)
+        menu.exec(QCursor.pos())
+
+    def _pick_image_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, t('选择图片'), '',
+            t('图片文件 (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;所有文件 (*)'))
+        if paths:
+            self._attach_files(paths)
+
+    def _paste_clipboard_image(self):
+        md = QApplication.clipboard().mimeData()
+        if md.hasImage():
+            img = md.imageData()
+            if isinstance(img, QPixmap):
+                img = img.toImage()
+            self._attach_image(img)
+            return
+        urls = ChatInputEdit._image_urls(md)
+        if urls:
+            self._attach_files(urls)
+            return
+        self._show_tool_status(t('剪贴板里没有图片'))
+
+    def _capture_screenshot(self):
+        """框选截屏（隐藏本窗口避免入镜），结果进缩略图条"""
+        try:
+            from .screenshot import capture_region
+        except ImportError:
+            from src.ui.screenshot import capture_region
+        img = capture_region(hide_windows=[self])
+        if img is not None and not img.isNull():
+            self._attach_image(img)
 
     # ------------------------------------------------------------------
     # 会话管理
@@ -2317,17 +2511,68 @@ class ChatWindow(QWidget):
         if sid and sid != self._current_session_id:
             self._select_session(sid)
 
+    def _animate_session_selection(self, row):
+        """选中行背景 120ms 淡入 + 左侧 accent 条 160ms 滑过去。"""
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        dlg = self._session_list.itemDelegate()
+        item = self._session_list.item(row) if row >= 0 else None
+        new_top = float(self._session_list.visualItemRect(item).top()) if item is not None else None
+        old_top = getattr(dlg, '_bar_y', None)
+        dlg._sel_row = row
+        for drv in getattr(dlg, '_sel_drvs', ()):
+            stop_driver(drv)
+        drvs = []
+        if new_top is None:
+            dlg._sel_p = 0.0
+            dlg._bar_y = None
+            self._session_list.viewport().update()
+            return
+        if old_top is None:
+            old_top = new_top
+            dlg._sel_p = 1.0
+        else:
+            dlg._sel_p = 0.0
+            drvs.append(animate_float(dlg, 0.0, 1.0, 120,
+                                      lambda v: setattr(dlg, '_sel_p', v)))
+        drvs.append(animate_float(dlg, old_top, new_top, 160,
+                                  lambda v: setattr(dlg, '_bar_y', v)))
+        dlg._sel_drvs = drvs
+        # 每帧重绘视口（动画最长 160ms，220ms 后停刷新计时器）
+        tick = QTimer(self)
+        tick.setInterval(8)
+        tick.timeout.connect(self._session_list.viewport().update)
+        tick.start()
+        QTimer.singleShot(220, lambda: (tick.stop(), tick.deleteLater()))
+
     def _delete_session(self, sid):
         if not sid:
             return
-        self._store.delete_session(sid)
-        if sid == self._current_session_id:
-            self._current_session_id = None
-        self._reload_session_list()
-        self._ensure_session()
+
+        def finish():
+            self._store.delete_session(sid)
+            if sid == self._current_session_id:
+                self._current_session_id = None
+            self._reload_session_list()
+            self._ensure_session()
+
+        row = next((i for i in range(self._session_list.count())
+                    if self._session_list.item(i).data(Qt.ItemDataRole.UserRole) == sid),
+                   None)
+        if row is None or not self._session_list.isVisible():
+            finish()
+            return
+        fade_remove_row(self._session_list, row, finish,
+                        text_color=get_theme()['text_primary'])
 
     def _select_session(self, session_id: str):
         self._cancel_worker()
+        # 切会话时丢弃未发送的图片附件，避免误发到别的会话
+        _strip = getattr(self, '_attach_strip', None)
+        if _strip is not None:
+            _strip.clear()
         self._current_session_id = session_id
         session = self._store.get_session(session_id)
         skill_name = session.get('skill', '') if session else ''
@@ -2351,10 +2596,41 @@ class ChatWindow(QWidget):
             # 预填取存储里的完整标题（item.text() 是省略/含时间的显示文本）
             session = self._store.get_session(sid) or {}
             old_title = (session.get('title') or t('新对话')).strip() or t('新对话')
-            new_title, ok = QInputDialog.getText(self, t('重命名对话'), t('新名称:'), text=old_title)
-            if ok and new_title.strip():
-                self._store.rename_session(sid, new_title)
+            item = next((self._session_list.item(i)
+                         for i in range(self._session_list.count())
+                         if self._session_list.item(i).data(Qt.ItemDataRole.UserRole) == sid), None)
+            if item is None:
+                return
+            th = get_theme()
+            ed = _InlineRenameEdit(old_title)
+            ed.setStyleSheet(
+                f"QLineEdit {{ background: {th['input_bg']}; color: {th['text_primary']}; "
+                f"border: 1px solid {th['accent_color']}; border-radius: {_T.R_SMALL}px; "
+                f"padding: 2px 6px; font-size: {_T.TYPE_BODY}px; }}")
+            self._renaming = True
+
+            def _commit():
+                if not getattr(self, '_renaming', False):
+                    return
+                self._renaming = False
+                txt = ed.text().strip()
+                self._session_list.removeItemWidget(item)
+                ed.deleteLater()
+                if txt and txt != old_title:
+                    self._store.rename_session(sid, txt)
                 self._reload_session_list()
+
+            def _cancel():
+                self._renaming = False
+                self._session_list.removeItemWidget(item)
+                ed.deleteLater()
+                self._reload_session_list()
+
+            ed.cancelled.connect(_cancel)
+            ed.editingFinished.connect(_commit)
+            self._session_list.setItemWidget(item, ed)
+            ed.setFocus()
+            ed.selectAll()
         elif chosen == delete_act:
             self._delete_session(sid)
 
@@ -2403,13 +2679,27 @@ class ChatWindow(QWidget):
         open_dir_act.triggered.connect(
             lambda: os.startfile(str(manager.skills_dir))
         )
+        # 技能按钮宽度按全部已知技能名预留，切换技能不跳宽
+        try:
+            from .busy import reserve_width
+        except ImportError:
+            from src.ui.busy import reserve_width
+        reserve_width(self._skill_combo,
+                      [t('无技能')] + [t('技能: {0}', s.name) for s in skills])
 
     def _current_skill_name(self) -> str:
         session = self._store.get_session(self._current_session_id) if self._current_session_id else None
         return (session or {}).get('skill', '')
 
     def _update_skill_button(self, skill_name: str):
-        self._skill_combo.setText(t('技能: {0}', skill_name) if skill_name else t('无技能'))
+        label = t('技能: {0}', skill_name) if skill_name else t('无技能')
+        self._skill_combo.setText(label)
+        # 换技能不换宽度：预留已知文案最大需求
+        try:
+            from .busy import reserve_width
+        except ImportError:
+            from src.ui.busy import reserve_width
+        reserve_width(self._skill_combo, [label, t('无技能')])
 
     def _activate_skill(self, skill_name: str):
         if self._current_session_id:
@@ -2490,6 +2780,13 @@ class ChatWindow(QWidget):
         else:
             self._mcp_btn.setText(
                 t('MCP（{0}）', len(enabled_tools)) if enabled_tools else "MCP")
+        # 计数/连接中换文案不换宽度：按最大可能计数预留
+        try:
+            from .busy import reserve_width
+        except ImportError:
+            from src.ui.busy import reserve_width
+        reserve_width(self._mcp_btn,
+                      ['MCP', t('MCP（连接中…）'), t('MCP（{0}）', len(tools))])
 
     def _on_toggle_mcp_enabled(self, checked: bool):
         self._config.set('mcp.enabled', checked)
@@ -2534,6 +2831,10 @@ class ChatWindow(QWidget):
     # ------------------------------------------------------------------
     # 消息渲染与发送
     # ------------------------------------------------------------------
+    def _use_suggestion(self, text: str):
+        self._input_edit.setPlainText(text)
+        self._input_edit.setFocus()
+
     def _render_messages(self, streaming_extra: str = "", streaming_reasoning: str = "",
                          force_scroll: bool = False, reasoning_plain: bool = False):
         session = self._store.get_session(self._current_session_id) if self._current_session_id else None
@@ -2572,6 +2873,24 @@ class ChatWindow(QWidget):
             title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             title.setMaximumWidth(usable)
             wl.addWidget(title)
+            hint = QLabel(t('试试这些开场：'))
+            hint.setObjectName("emptyHint")
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            wl.addWidget(hint)
+            chip_row = QWidget()
+            cl = QHBoxLayout(chip_row)
+            cl.setContentsMargins(0, 0, 0, 0)
+            cl.setSpacing(8)
+            cl.addStretch(1)
+            for _s in ('帮我润色一段英文邮件', '解释一个英语语法点',
+                       '总结一篇文章的要点', '用英文陪我练口语'):
+                _b = AnimatedButton(_s)
+                _b.setObjectName("emptyChip")
+                _b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                _b.clicked.connect(lambda _=False, txt=_s: self._use_suggestion(txt))
+                cl.addWidget(_b)
+            cl.addStretch(1)
+            wl.addWidget(chip_row)
             self._message_layout.addWidget(wrap)
 
         for _idx, m in enumerate(messages):
@@ -2589,14 +2908,16 @@ class ChatWindow(QWidget):
                 _rw = None if (self._worker and self._worker.isRunning()) else _idx
                 row, _ = self._make_bubble(
                     role, content, reasoning=reasoning, usable=usable,
-                    rewind_index=_rw)
+                    rewind_index=_rw, images=message_images(m))
                 self._message_layout.addWidget(row)
 
         if streaming_extra or streaming_reasoning:
             # 光标紧跟末行文本（不独占一行）：定稿去掉光标时气泡高度不变
             # lstrip 与 _update_stream_display / 定稿对齐（见上）
             _se = streaming_extra.lstrip()
-            content_html = (_format_content(_se) if _se else "") + "▍"
+            _base = _format_content(_se) if _se else ""
+            self._stream_base_html = _base
+            content_html = _base + self._caret_span()
             row, label = self._make_bubble(
                 'assistant', content_html, reasoning=streaming_reasoning,
                 html_ready=True, usable=usable, reasoning_plain=reasoning_plain)
@@ -2644,6 +2965,13 @@ class ChatWindow(QWidget):
                                                width_hint=max(usable - 24, 60))
             self._message_layout.addWidget(row)
             self._stream_row = row
+            # 清单 6：助手气泡首次出现做一次性几何入场（高度生长，不用 opacity）
+            if not getattr(self, '_had_stream_row', False):
+                try:
+                    from .busy import grow_in
+                except ImportError:
+                    from src.ui.busy import grow_in
+                grow_in(row)
             if self._stream_reserve is not None:
                 # 占位插入行内布局（思考气泡与正文之间）：思考框长高 Δ、
                 # 占位缩小 Δ，行高严格恒定 → 消息区总高永不变，滚动条
@@ -2651,6 +2979,7 @@ class ChatWindow(QWidget):
                 row.layout().insertWidget(1, self._stream_reserve[0])
                 self._stream_reserve[0].updateGeometry()
 
+        self._had_stream_row = bool(streaming_extra or streaming_reasoning)
         self._message_layout.addStretch()
         if stick:
             QTimer.singleShot(0, self._scroll_to_bottom)
@@ -2658,9 +2987,11 @@ class ChatWindow(QWidget):
     def _make_bubble(self, role: str, content: str, reasoning: str = "",
                      html_ready: bool = False, usable: int = 400,
                      reasoning_plain: bool = False,
-                     rewind_index: Optional[int] = None):
+                     rewind_index: Optional[int] = None,
+                     images: Optional[List[str]] = None):
         """创建单条消息气泡（返回行容器与正文 QLabel）；
         带思考过程时思考块作为独立气泡叠在正文气泡上方；
+        带图片时缩略图排在正文气泡上方（纯 pixmap，点击放大）；
         rewind_index 非 None 时悬停显示「回退到此」按钮"""
         text_html = content if html_ready else _format_content(content)
         label = QLabel(text_html)
@@ -2682,7 +3013,25 @@ class ChatWindow(QWidget):
         if reasoning.strip() and role == 'assistant':
             # 思考过程独立成气泡，正文气泡紧随其下
             lay.addWidget(self._make_reasoning_bubble(reasoning, usable, reasoning_plain))
+        # 用户消息的图片缩略图（排在正文气泡上方；纯 pixmap 不加 QSS 圆角遮罩）
+        _imgs = [r for r in (images or []) if r] if role == 'user' else []
+        if _imgs:
+            thumbs = QWidget()
+            tl = QHBoxLayout(thumbs)
+            tl.setContentsMargins(0, 0, 0, 0)
+            tl.setSpacing(6)
+            for rel in _imgs:
+                img = load_image(rel)
+                if img is None:
+                    continue
+                lab = ThumbLabel(img, BUBBLE_THUMB_MAX, thumbs)
+                lab.clicked.connect(lambda im=img: exec_preview_with_fade(im, self))
+                tl.addWidget(lab)
+            tl.addStretch(1)
+            lay.addWidget(thumbs)
         label.setObjectName("bubbleUser" if role == 'user' else "bubbleAssistant")
+        if _imgs and not text_html.strip():
+            label.setVisible(False)  # 纯图片消息不留空壳气泡
         lay.addWidget(label)  # 占满整行，与聊天区同宽
         if rewind_index is not None:
             _bubble_bg = (get_theme()['accent_color'] if role == 'user'
@@ -2702,9 +3051,50 @@ class ChatWindow(QWidget):
         except Exception:
             return '#ffffff'
 
+    def _backfill_rewind_buttons(self):
+        """流式结束后补回退按钮：发送时的全量渲染处于 worker 运行期，
+        「生成中不显示回退」门控使所有历史行都不建按钮；定稿只补最后一行，
+        导致空闲后仅最新消息有回退按钮（用户实机报）。按渲染同序为缺按钮
+        的行补悬浮按钮+右键菜单；索引与 store 消息序严格对齐。"""
+        if not self._current_session_id:
+            return
+        session = self._store.get_session(self._current_session_id)
+        messages = (session or {}).get('messages', [])
+        seq = []
+        for _idx, m in enumerate(messages):
+            role = m.get('role')
+            content = m.get('content', '')
+            if role == 'assistant' and not content and not (m.get('reasoning') or ''):
+                continue  # 与渲染同口径：空占位不渲染
+            if role in ('user', 'assistant'):
+                seq.append((_idx, role, m))
+        theme = get_theme()
+        k = 0
+        for i in range(self._message_layout.count()):
+            w = self._message_layout.itemAt(i).widget()
+            if not isinstance(w, _BubbleRow):
+                continue
+            if k >= len(seq):
+                break  # 失败提示等额外行不回退
+            _idx, role, m = seq[k]
+            k += 1
+            if w._hover_btn is not None:
+                continue
+            content = m.get('content', '')
+            if role == 'assistant' and not (m.get('reasoning') or '') \
+                    and '<think>' in content.lower():
+                _, content = _split_think_tags(content)
+            bg = (theme['accent_color'] if role == 'user'
+                  else theme['bg_secondary'])
+            w.set_hover_button(self._make_rewind_btn(_idx, bg))
+            label = w.findChild(
+                QLabel, 'bubbleUser' if role == 'user' else 'bubbleAssistant')
+            if label is not None:
+                self._install_rewind_menu(label, _idx, content)
+
     def _make_rewind_btn(self, index: int, bubble_bg: str) -> QPushButton:
         """创建回退按钮（图标色与气泡底色对比，点击回退到第 index 条）"""
-        btn = QPushButton("↵")
+        btn = AnimatedButton("↵")
         btn.setObjectName("rewindBtn")
         btn.setFixedSize(22, 22)
         btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -2853,7 +3243,7 @@ class ChatWindow(QWidget):
         header.addStretch()
         # 手动折叠/展开（带动画）。流式长高动画仍保持停用（读起来像新行滑动），
         # 这里只做用户主动触发的折叠，不影响自适应高度逻辑
-        toggle = QPushButton(t('收起'))
+        toggle = AnimatedButton(t('收起'))
         toggle.setObjectName("reasoningToggle")
         toggle.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -2954,6 +3344,7 @@ class ChatWindow(QWidget):
         视觉上先闪到顶部再跳回底部。原地定稿只改文本与交互属性，
         高度随文本微调，滚动范围连续无闪动；上滚用户的位置也天然保持。
         返回是否完成原地定稿（False 表示退回了全量重建）"""
+        self._stop_caret_breathe()
         session = self._store.get_session(self._current_session_id) \
             if self._current_session_id else None
         messages = (session or {}).get('messages', [])
@@ -2970,6 +3361,7 @@ class ChatWindow(QWidget):
         # 正文：去掉流式光标、恢复文本可选
         label.setText(_format_content(last.get('content', '')))
         label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._settle_stream_bubble(label)
         label.setVisible(bool(last.get('content', '').strip()))  # 不留空壳气泡
         # 思考框：流式期纯文本（免高频富文本解析）→ 定稿按富文本渲染
         rlabel = self._stream_reason_scroll.findChild(QLabel, "reasoningContent") \
@@ -3142,7 +3534,8 @@ class ChatWindow(QWidget):
             # 被渲染成开头空行；定稿内容经 _split_think_tags strip 后无此
             # 空行 → 单行正文定稿瞬间收缩一行。流式同 lstrip 保持一致
             disp = body.lstrip()
-            body_html = (_format_content(disp) if disp else "") + "▍"
+            self._stream_base_html = _format_content(disp) if disp else ""
+            body_html = self._stream_base_html + self._caret_span()
             if self._stream_label.text() != body_html:
                 self._stream_label.setText(body_html)
             # 思考阶段只显示思考气泡，首个正文 chunk 到达时正文气泡才出现
@@ -3191,6 +3584,62 @@ class ChatWindow(QWidget):
                 streaming_reasoning=self._reasoning_buffer.strip(),
                 reasoning_plain=True)
 
+    def _caret_span(self):
+        col = QColor(get_theme()['accent_color'])
+        a = getattr(self, '_caret_alpha', 0.9)
+        return (f'<span style="color:rgba({col.red()},{col.green()},'
+                f'{col.blue()},{a:.2f});">▍</span>')
+
+    def _start_caret_breathe(self):
+        if getattr(self, '_caret_timer', None) is not None:
+            return
+        import math
+        import time as _time
+        timer = QTimer(self)
+        timer.setInterval(120)
+        t0 = _time.monotonic()
+
+        def tick():
+            self._caret_alpha = 0.35 + 0.55 * (
+                0.5 + 0.5 * math.sin((_time.monotonic() - t0) * 2 * math.pi / 1.2))
+            lbl = getattr(self, '_stream_label', None)
+            base = getattr(self, '_stream_base_html', None)
+            if lbl is not None and base is not None and lbl.isVisible():
+                lbl.setText(base + self._caret_span())
+
+        timer.timeout.connect(tick)
+        timer.start()
+        self._caret_timer = timer
+
+    def _stop_caret_breathe(self):
+        t = getattr(self, '_caret_timer', None)
+        if t is not None:
+            t.stop()
+            t.deleteLater()
+            self._caret_timer = None
+
+    def _settle_stream_bubble(self, label):
+        """定稿落定微动画：气泡底色 120ms 从透明淡入到常态（不改几何）。"""
+        import re as _re
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        base = label.styleSheet()
+        m = _re.search(r'background-color:\s*(#[0-9a-fA-F]{6})', base)
+        if not m:
+            return
+        col = QColor(m.group(1))
+
+        def apply(p):
+            rgba = f'rgba({col.red()},{col.green()},{col.blue()},{p:.2f})'
+            label.setStyleSheet(_re.sub(
+                r'background-color:\s*#[0-9a-fA-F]{6}',
+                'background-color: ' + rgba, base, count=1))
+
+        animate_float(label, 0.0, 1.0, 120, apply,
+                      on_finished=lambda: label.setStyleSheet(base))
+
     def _schedule_flush(self):
         """合并高频chunk：计时器未激活时安排一次刷新，期间的 chunk 一并呈现"""
         if self._is_dragging or self._resize_edge:
@@ -3203,17 +3652,28 @@ class ChatWindow(QWidget):
         if self._worker and self._worker.isRunning():
             return
         content = (text if text is not None else self._input_edit.toPlainText()).strip()
-        if not content:
+        pending = self._attach_strip.items()
+        if not content and not pending:
             return
         if not self._current_session_id:
             self._on_new_session()
 
         sid = self._current_session_id
-        self._store.append_message(sid, 'user', content)
+        # 图片附件落盘：会话 JSON 只存相对路径，base64 仅在发请求时组装
+        rels: List[str] = []
+        for data, ext in pending:
+            rel = save_attachment(data, ext)
+            if rel:
+                rels.append(rel)
+        if pending and not rels:
+            self._render_messages(streaming_extra=t('[图片保存失败，请重试]'))
+            return
+        self._store.append_message(sid, 'user', content, images=rels)
         # 同步追加空 assistant 占位：完成时原地覆盖，避免多轮会话下
         # 末尾是 user 导致落库错位 / 渲染兜底重建引起滚动跳顶
         self._store.append_message(sid, 'assistant', '')
         self._input_edit.clear()
+        self._attach_strip.clear()
         self._reload_session_list()
 
         # 组装消息（上下文不限条数，由后台线程按模型窗口摘要压缩）
@@ -3225,10 +3685,13 @@ class ChatWindow(QWidget):
                 system_prompt += f"\n\n当前激活的技能「{skill.name}」要求：\n{skill.content}"
 
         session = self._store.get_session(sid) or {}
+        # 带图消息组装为多模态 content；纯图片消息（正文为空）同样保留
         history = [
-            {'role': m['role'], 'content': m['content']}
+            {'role': m['role'],
+             'content': build_content(m.get('content', ''), message_images(m))}
             for m in session.get('messages', [])
-            if m.get('role') in ('user', 'assistant') and m.get('content')
+            if m.get('role') in ('user', 'assistant')
+            and (m.get('content') or message_images(m))
         ]
         summary = session.get('summary', '') or ""
         summary_count = int(session.get('summary_count', 0) or 0)
@@ -3275,6 +3738,9 @@ class ChatWindow(QWidget):
                 'timeout': self._config.get('translator.timeout', 60),
             }
             model = self._config.get('translator.model', '')
+
+        # 图片始终走 AI 对话配置的模型；模型不吃图片时由 _on_failed 直接报错
+        self._last_request_had_images = has_images_in(history)
 
         self._stream_buffer = ""
         self._reasoning_buffer = ""
@@ -3367,6 +3833,7 @@ class ChatWindow(QWidget):
 
     def _on_chunk(self, chunk: str):
         self._stream_buffer += chunk
+        self._start_caret_breathe()
         self._schedule_flush()
 
     def _on_reasoning_chunk(self, chunk: str):
@@ -3469,6 +3936,8 @@ class ChatWindow(QWidget):
         # 原地把流式行换成完成气泡（不全量重建）：重建会瞬间把滚动范围
         # 归零、value 回 0，视觉上先闪到顶部再跳回底部
         swapped = self._finalize_stream_row()
+        # 发送期渲染被「生成中」门控剥掉的历史行回退按钮，在此补回
+        self._backfill_rewind_buttons()
         if was_at_bottom:
             if swapped:
                 # 原地定稿不换行，高度仅随文本微调：同帧滚到底即可，
@@ -3491,12 +3960,31 @@ class ChatWindow(QWidget):
         if self._current_session_id:
             # 清理本轮的空 assistant 占位，失败不残留空消息
             self._store.remove_trailing_empty_assistant(self._current_session_id)
-        self._render_messages(streaming_extra=t('[请求失败] {0}', error))
+        msg = t('[请求失败] {0}', error)
+        if getattr(self, '_last_request_had_images', False):
+            hint = image_error_hint(error)
+            if hint:
+                msg += '\n\n' + hint
+        self._stop_caret_breathe()
+        self._render_messages(streaming_extra=msg)
+        # 失败提示条从 0 高度长入（120ms），不瞬间跳入打断阅读
+        try:
+            from .busy import grow_in
+        except ImportError:
+            from src.ui.busy import grow_in
+        _cnt = self._message_layout.count()
+        if _cnt > 0:
+            _it = self._message_layout.itemAt(_cnt - 1)
+            if _it is not None and _it.widget() is not None:
+                grow_in(_it.widget())
+        # 失败渲染同样处于 worker 收尾期：延迟一拍补历史行回退按钮
+        QTimer.singleShot(0, self._backfill_rewind_buttons)
 
     def _cancel_worker(self):
         worker = self._worker
         self._worker = None
         self._flush_timer.stop()
+        self._stop_caret_breathe()
         if worker and worker.isRunning():
             worker.cancel()
             # 断开 UI 信号：已取消的输出不再刷新界面（会话可能已切走）

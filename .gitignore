@@ -59,7 +59,13 @@ logs/
 Thumbs.db
 desktop.ini
 
-test_*.py
-
-scripts/
+# ---------- 回归测试与工具脚本：入库 ----------
+# scripts/ 与 test_*.py 不再忽略：README 与 CI 都依赖它们，
+# 忽略会导致新克隆按文档走不通。只忽略临时产物。
+scripts/_trash/
 _cleanup_bak/
+
+# ---------- 嵌入式 Node 运行时 ----------
+# node.exe（约 66MB）按项目决定保留在版本控制中：克隆后可直接打包出
+# 「最终用户免装 Node.js」的 exe。更换版本请跑 scripts/prepare_node_runtime.py。
+# 下载过程中的临时 ZIP 落在 downloads/（已在上方忽略）。

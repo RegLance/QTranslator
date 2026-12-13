@@ -12,32 +12,31 @@ except ImportError:
 
 
 def check_for_update() -> Optional[str]:
-    """检查是否有新版本可用
+    """检查是否有新版本可用（GitHub Releases API，https）
 
-    向更新服务器发送当前版本号，比较返回的版本号。
+    读取最新 Release 的 tag_name 与当前版本比较。相比旧的「向私人 http 端点
+    POST 版本号」：链路加密不可被中间人伪造更新提示，且不依赖作者服务器在线。
+    仓库尚无 Release、网络失败或 API 限流时一律静默返回 None（不打扰用户）。
 
     Returns:
-        如果有新版本，返回新版本号；否则返回 None。
+        如果有新版本，返回新版本号（不含前缀 v）；否则返回 None。
     """
     try:
         print(f"[UpdateChecker] 开始检查更新, 当前版本: {APP_VERSION}, URL: {UPDATE_CHECK_URL}", file=sys.stderr)
 
-        payload = json.dumps({
-            "tool": TOOL_NAME,
-            "version": APP_VERSION
-        }).encode('utf-8')
-
         req = urllib.request.Request(
             UPDATE_CHECK_URL,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST"
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"{TOOL_NAME}/{APP_VERSION}",
+            },
+            method="GET",
         )
 
         with urllib.request.urlopen(req, timeout=CHECK_TIMEOUT) as resp:
             data = json.loads(resp.read().decode('utf-8'))
 
-        remote_version = data.get("version", "")
+        remote_version = str(data.get("tag_name", "")).strip().lstrip("vV")
         print(f"[UpdateChecker] 远程版本: {remote_version}, 比较结果: {_compare_versions(remote_version, APP_VERSION)}", file=sys.stderr)
 
         if remote_version and _compare_versions(remote_version, APP_VERSION) > 0:
@@ -47,6 +46,10 @@ def check_for_update() -> Optional[str]:
         print(f"[UpdateChecker] 无新版本", file=sys.stderr)
         return None
 
+    except urllib.error.HTTPError as e:
+        # 404 = 仓库还没有任何 Release；403 = 未认证 API 限流。均属正常情况。
+        print(f"[UpdateChecker] 暂无可用更新信息 (HTTP {e.code})", file=sys.stderr)
+        return None
     except Exception as e:
         print(f"[UpdateChecker] 检查更新失败: {e}", file=sys.stderr)
         return None

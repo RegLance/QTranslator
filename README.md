@@ -114,7 +114,7 @@ QTranslator 的工作流是：**选中，然后继续干你的事。**
 ### 首次使用
 
 1. 右键托盘图标 → **设置**
-2. 配置 API Key、Base URL、Model
+2. 配置 API Key、Base URL、Model（OpenAI 兼容格式；可用「服务商」下拉一键填入，点「测试连接」验证）
 3. 如需识图翻译，在同一页配置识图模型（或勾选「识图模型与翻译模型相同」）
 4. 保存后即可使用
 
@@ -208,6 +208,29 @@ def run(text):
 ## ⚙️ 配置说明
 
 配置文件 **`config.yaml`** 位于应用数据目录（**Windows**：`%LOCALAPPDATA%\QTranslator`）。
+
+### API 格式（OpenAI 兼容）与服务商速查
+
+翻译 / 润色 / 总结 / 词汇短文 / AI 对话 / 识图全部走 **OpenAI 兼容接口**：`POST {Base URL}/chat/completions`。
+
+- **Base URL 填到 `/v1` 为止**（智谱为 `/api/paas/v4`），**不要**带 `/chat/completions`，程序会自行拼接
+- 任何兼容 OpenAI 格式的服务或中转（OneAPI / NewAPI 等）都可直接使用
+- 设置 → API 提供**「服务商」下拉一键填入** Base URL 与推荐模型，以及**「测试连接」**按钮：用当前填写的配置发一条最小请求，**无需先保存**；失败时给出可操作的排查建议（路径 / Key 权限 / 模型名 / 限流 / 超时 / 代理）
+- **识图**模型除兼容格式外还须支持图片输入（`image_url`），如 `qwen-vl-plus`、`glm-4v-flash`、`gpt-4o`
+
+| 服务商 | Base URL | 推荐文本模型 | 推荐识图模型 |
+| --- | --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` | `gpt-4o` |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` | — |
+| 通义千问（兼容模式） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | `qwen-vl-plus` |
+| Kimi（Moonshot） | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `moonshot-v1-8k-vision-preview` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | `glm-4v-flash` |
+| 硅基流动 SiliconFlow | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3` | `Qwen/Qwen2.5-VL-72B-Instruct` |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` | `openai/gpt-4o` |
+| Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | — |
+| 本地 Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` | `llava` |
+
+> 模型名以服务商控制台为准，表中为常见可用值；「测试连接」通过即代表该组合可用。
 
 ```yaml
 translator:
@@ -320,6 +343,16 @@ QTranslator/
 pip install -r requirements.txt
 cd native && npm install
 python src/main.py
+```
+
+**嵌入式 Node.js 运行时**
+
+仓库已内置 `native/node/win-x64/node.exe`（v20.12.0），克隆后可直接打包，**最终用户免装 Node.js**。
+从源码运行时若该文件缺失，安装系统 Node.js（≥18）即可；需要更换版本或补齐文件时执行：
+
+```bash
+python scripts/prepare_node_runtime.py                      # 官方源 + SHA256 校验
+python scripts/prepare_node_runtime.py --mirror npmmirror    # 国内加速
 ```
 
 **构建可执行文件**

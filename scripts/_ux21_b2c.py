@@ -1,0 +1,176 @@
+# -*- coding: utf-8 -*-
+"""美化批次 B2 续2：测试收尾停呼吸点 / 提醒勾选 / 短文呼吸点 / 倒计时条 / tooltip / 首跑。"""
+import sys
+from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def edit(path, old, new, count=1):
+    p = ROOT / path
+    t = p.read_text(encoding='utf-8')
+    assert t.count(old) == count, (path, old[:70], t.count(old))
+    p.write_text(t.replace(old, new), encoding='utf-8')
+    print('OK', path, old[:44].replace('\n', ' '))
+
+
+STOP = ("        _stop = getattr(self.{btn}, '_busy_dots_stop', None)\n"
+        "        if _stop:\n"
+        "            _stop()\n")
+START = ("        try:\n"
+         "            from .ui.busy import start_busy_dots\n"
+         "        except ImportError:\n"
+         "            from src.ui.busy import start_busy_dots\n"
+         "        start_busy_dots(self.{btn}, t('测试中'))\n")
+for btn in ('_vision_test_btn', '_chat_api_test_btn'):
+    edit('src/main.py', f"        self.{btn}.setText(t('测试中…'))\n",
+         START.format(btn=btn))
+edit('src/main.py', """    def _on_translate_api_test_done(self):
+        self._api_test_btn.setText(t('测试连接'))
+""", """    def _on_translate_api_test_done(self):
+""" + STOP.format(btn='_api_test_btn') + "        self._api_test_btn.setText(t('测试连接'))\n")
+edit('src/main.py', """    def _on_vision_api_test_done(self):
+        self._vision_test_btn.setText(t('测试连接'))
+""", """    def _on_vision_api_test_done(self):
+""" + STOP.format(btn='_vision_test_btn') + "        self._vision_test_btn.setText(t('测试连接'))\n")
+edit('src/main.py', """        self._chat_api_test_btn.setText(t('测试连接'))
+        self._chat_api_test_btn.setEnabled(
+""", STOP.format(btn='_chat_api_test_btn') + """        self._chat_api_test_btn.setText(t('测试连接'))
+        self._chat_api_test_btn.setEnabled(
+""")
+edit('src/ui/reminder_window.py', """        theme = get_theme(self._theme_style)
+        check_widget.setIcon(self._check_icon(theme, bool(checked)))
+        self._persist()
+""", """        theme = get_theme(self._theme_style)
+        try:
+            from .icon_flash import crossfade_icon
+        except ImportError:
+            from src.ui.icon_flash import crossfade_icon
+        crossfade_icon(check_widget, check_widget.icon(),
+                       self._check_icon(theme, bool(checked)))
+        self._persist()
+""")
+edit('src/ui/vocabulary_window.py', """    def _set_big_bang_busy(self, busy: bool) -> None:
+        self._bb_go_btn.setEnabled(not busy)
+""", """    def _set_big_bang_busy(self, busy: bool) -> None:
+        try:
+            from .busy import start_busy_dots
+        except ImportError:
+            from src.ui.busy import start_busy_dots
+        if busy:
+            start_busy_dots(self._bb_go_btn, t('生成中'))
+        else:
+            _stop = getattr(self._bb_go_btn, '_busy_dots_stop', None)
+            if _stop:
+                _stop()
+            self._bb_go_btn.setText(t('生成短文'))
+        self._bb_go_btn.setEnabled(not busy)
+""")
+edit('src/ui/toast.py', """        self.adjustSize()
+
+        _T.apply_shadow(self, _T.get_theme(), 'low')
+
+    def _on_undo(self):
+""", """        self.adjustSize()
+
+        _T.apply_shadow(self, _T.get_theme(), 'low')
+
+        # 剩余时间可视化：底部 2px 进度条线性收缩（清单 11）
+        self._prog = QFrame(self._container)
+        self._prog.setFixedHeight(2)
+        self._prog.setStyleSheet(
+            f"background-color: {theme['accent_color']}; border: none;")
+        self._prog.move(1, self._container.height() - 3)
+        full_w = max(1, self._container.width() - 2)
+        self._prog.setFixedWidth(full_w)
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        self._prog_drv = animate_float(
+            self, 1.0, 0.0, auto_close_ms,
+            lambda p: self._prog.setFixedWidth(max(1, int(full_w * p))))
+
+    def _stop_prog(self):
+        drv = getattr(self, '_prog_drv', None)
+        if drv is not None:
+            try:
+                from .anim_clock import stop_driver
+            except ImportError:
+                from src.ui.anim_clock import stop_driver
+            stop_driver(drv)
+            self._prog_drv = None
+
+    def _fade_out(self):
+        self._stop_prog()
+        super()._fade_out()
+
+    def _on_undo(self):
+        self._stop_prog()
+""")
+CT = 'src/ui/custom_tooltip.py'
+edit(CT, """        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self.hide)
+""", """        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self._fade_out)
+        self._fade_drv = None
+""")
+edit(CT, """        tip._restart_hide_timer()
+        tip.show()
+        tip.raise_()
+""", """        tip._restart_hide_timer()
+        tip.show()
+        tip.raise_()
+        tip._fade_in()
+""")
+edit(CT, """    @classmethod
+    def hide_tip(cls) -> None:
+        if cls._instance is not None and cls._instance.isVisible():
+            cls._instance.hide()
+""", """    @classmethod
+    def hide_tip(cls) -> None:
+        if cls._instance is not None and cls._instance.isVisible():
+            cls._instance._fade_out()
+
+    def _fade_in(self) -> None:
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        if self._fade_drv is not None:
+            stop_driver(self._fade_drv)
+        self._fade_drv = animate_float(self, self.windowOpacity(), 1.0, 90,
+                                       self.setWindowOpacity)
+
+    def _fade_out(self) -> None:
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        if self._fade_drv is not None:
+            stop_driver(self._fade_drv)
+
+        def done():
+            self._fade_drv = None
+            self.hide()
+            self.setWindowOpacity(1.0)
+
+        self._fade_drv = animate_float(self, self.windowOpacity(), 0.0, 90,
+                                       self.setWindowOpacity, on_finished=done)
+""")
+edit('src/ui/first_run_language.py', """        layout.addStretch(1)
+
+    def _pick(self, lang: str):
+""", """        layout.addStretch(1)
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
+
+    def _pick(self, lang: str):
+""")
+print('B2c DONE')

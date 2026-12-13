@@ -13,9 +13,13 @@ from typing import Any, Dict, List, Optional
 try:
     from ..config import get_config
     from ..utils.logger import log_info, log_error, log_debug
+    from ..utils.i18n import t
+    from ..ui.chat_images import delete_attachments, message_images
 except ImportError:
     from src.config import get_config
     from src.utils.logger import log_info, log_error, log_debug
+    from src.utils.i18n import t
+    from src.ui.chat_images import delete_attachments, message_images
 
 
 def _now_ms() -> int:
@@ -95,8 +99,12 @@ class ChatStore:
 
     def delete_session(self, session_id: str) -> bool:
         before = len(self._sessions)
+        gone = [s for s in self._sessions if s.get('id') == session_id]
         self._sessions = [s for s in self._sessions if s.get('id') != session_id]
         if len(self._sessions) != before:
+            # 会话删除后其图片附件不再有引用，一并清理
+            delete_attachments([r for s in gone for m in s.get('messages', [])
+                                for r in message_images(m)])
             self._save()
             log_info(f"删除对话会话: {session_id}")
             return True
@@ -127,15 +135,23 @@ class ChatStore:
     # ------------------------------------------------------------------
     # 消息管理
     # ------------------------------------------------------------------
-    def append_message(self, session_id: str, role: str, content: str):
+    def append_message(self, session_id: str, role: str, content: str,
+                       images: Optional[List[str]] = None):
+        """追加消息；images 为已落盘附件的相对路径列表（仅用户消息会带）"""
         s = self.get_session(session_id)
         if not s:
             return
-        s['messages'].append({'role': role, 'content': content})
+        msg: Dict[str, Any] = {'role': role, 'content': content}
+        imgs = [r for r in (images or []) if isinstance(r, str) and r]
+        if imgs:
+            msg['images'] = imgs
+        s['messages'].append(msg)
         s['updated_at'] = _now_ms()
-        # 首条用户消息作为会话标题
+        # 首条用户消息作为会话标题（纯图片消息用 [图片] 占位）
         if role == 'user' and (not s.get('title') or s['title'] == "新对话"):
-            title = content.strip().replace('\n', ' ')
+            title = (content or '').strip().replace('\n', ' ')
+            if not title and imgs:
+                title = t('[图片]')
             s['title'] = title[:24] + ('…' if len(title) > 24 else '')
         self._save()
 
@@ -182,6 +198,8 @@ class ChatStore:
         msgs = s.get('messages', [])
         if keep >= len(msgs):
             return
+        # 被丢弃消息的图片附件随之清理（回退后不再引用）
+        delete_attachments([r for m in msgs[keep:] for r in message_images(m)])
         s['messages'] = msgs[:keep]
         # summary 是前 summary_count 条消息的压缩产物；保留条数不超过
         # 摘要覆盖数时，摘要必然含被删消息信息，必须一并清空
@@ -192,21 +210,30 @@ class ChatStore:
         self._save()
         log_info(f"对话已回退: {session_id}, 保留 {keep} 条消息")
 
-    def get_context_messages(self, session_id: str) -> List[Dict[str, str]]:
-        """获取会话的全部上下文消息（不限制条数，超窗口由摘要压缩处理）"""
+    def get_context_messages(self, session_id: str) -> List[Dict[str, Any]]:
+        """获取会话的全部上下文消息（不限制条数，超窗口由摘要压缩处理）。
+        带图片的用户消息即使正文为空也保留（图片本身就是内容）"""
         s = self.get_session(session_id)
         if not s:
             return []
-        msgs = [
-            {'role': m['role'], 'content': m['content']}
-            for m in s['messages']
-            if m.get('role') in ('user', 'assistant') and m.get('content')
-        ]
+        msgs = []
+        for m in s['messages']:
+            if m.get('role') not in ('user', 'assistant'):
+                continue
+            if not m.get('content') and not message_images(m):
+                continue
+            entry: Dict[str, Any] = {'role': m['role'], 'content': m['content']}
+            imgs = message_images(m)
+            if imgs:
+                entry['images'] = imgs
+            msgs.append(entry)
         return msgs
 
     def clear_messages(self, session_id: str):
         s = self.get_session(session_id)
         if s:
+            delete_attachments([r for m in s.get('messages', [])
+                                for r in message_images(m)])
             s['messages'] = []
             s['summary'] = ""
             s['summary_count'] = 0

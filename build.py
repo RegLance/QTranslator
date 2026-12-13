@@ -17,10 +17,8 @@ NODE_RUNTIME_DIR = NATIVE_DIR / "node" / "win-x64"
 # 输出版本信息
 # 版本单一来源：src/config.py 的 APP_VERSION（更新检查/帮助/翻译窗标签共用）
 sys.path.insert(0, str(Path(__file__).parent))
-try:
-    from src.config import APP_VERSION as VERSION
-except Exception:
-    VERSION = "2.1.0"
+# 读不到 config 就直接失败，避免打包出与运行时不一致的版本号
+from src.config import APP_VERSION as VERSION
 APP_NAME = "QTranslator"
 
 def create_spec_file():
@@ -31,6 +29,8 @@ def create_spec_file():
     icon_path = str(PROJECT_ROOT / "assets" / "icon.ico").replace("\\", "/")
     native_path = str(PROJECT_ROOT / "native").replace("\\", "/")
     assets_path = str(PROJECT_ROOT / "assets").replace("\\", "/")
+    # UI 内置资产（服务商品牌标识等）：provider_icons 按 __file__ 相对定位
+    ui_assets_path = str(PROJECT_ROOT / "src" / "ui" / "assets").replace("\\", "/")
     # 嵌入式 Node.js 运行时路径
     node_runtime_path = str(NODE_RUNTIME_DIR).replace("\\", "/")
 
@@ -70,11 +70,15 @@ a = Analysis(
         ("{native_path}", "native"),
         # 添加 assets 目录 - 包含应用图标
         ("{assets_path}", "assets"),
+        # UI 内置资产 - 服务商品牌标识（src/ui/assets/providers）
+        ("{ui_assets_path}", "src/ui/assets"),
     ] + _mcp_datas,
     hiddenimports=[
         "PyQt6.QtCore",
         "PyQt6.QtGui",
         "PyQt6.QtWidgets",
+        "PyQt6.QtSvg",
+        "src.ui.provider_icons",
         "pynput.keyboard._win32",
         "pyperclip",
         "openai",
@@ -170,7 +174,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,  # 不显示控制台窗口
@@ -245,8 +249,12 @@ def main():
             print(f"警告: 无法验证 node.exe: {e}")
     else:
         print(f"警告: 嵌入式 Node.js 不存在: {node_exe}")
-        print("请先运行: python scripts/prepare_node_runtime.py")
-        print("或手动下载 node.exe 放到 native/node/win-x64/ 目录")
+        print("仓库通常自带该文件；缺失时按以下任一方式补齐：")
+        print("  1) 自动下载（推荐）: python scripts/prepare_node_runtime.py")
+        print("     国内网络加 --mirror npmmirror；换版本加 --version v20.12.0；强制重下加 --force")
+        print("  2) 手动下载 node.exe（win-x64，默认 v20.12.0）放到 native/node/win-x64/ 目录")
+        print("     官方包: https://nodejs.org/dist/v20.12.0/node-v20.12.0-win-x64.zip")
+        print("  3) 直接继续打包：产物将要求最终用户自行安装 Node.js（>=18）")
         print()
         # 询问是否继续
         try:

@@ -68,7 +68,8 @@ class CustomTooltip(QFrame):
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self.hide)
+        self._hide_timer.timeout.connect(self._fade_out)
+        self._fade_drv = None
 
         self._apply_theme()
         ThemeManager.instance().theme_changed.connect(self._on_theme_changed)
@@ -95,11 +96,38 @@ class CustomTooltip(QFrame):
         tip._restart_hide_timer()
         tip.show()
         tip.raise_()
+        tip._fade_in()
 
     @classmethod
     def hide_tip(cls) -> None:
         if cls._instance is not None and cls._instance.isVisible():
-            cls._instance.hide()
+            cls._instance._fade_out()
+
+    def _fade_in(self) -> None:
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        if self._fade_drv is not None:
+            stop_driver(self._fade_drv)
+        self._fade_drv = animate_float(self, self.windowOpacity(), 1.0, 90,
+                                       self.setWindowOpacity)
+
+    def _fade_out(self) -> None:
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        if self._fade_drv is not None:
+            stop_driver(self._fade_drv)
+
+        def done():
+            self._fade_drv = None
+            self.hide()
+            self.setWindowOpacity(1.0)
+
+        self._fade_drv = animate_float(self, self.windowOpacity(), 0.0, 90,
+                                       self.setWindowOpacity, on_finished=done)
 
     @classmethod
     def is_shown_for(cls, widget: QWidget) -> bool:

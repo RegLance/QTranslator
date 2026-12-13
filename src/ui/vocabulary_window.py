@@ -46,6 +46,10 @@ from PyQt6.QtWidgets import (
     QWidget,
     QComboBox,
 )
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
 
 # (id, 界面标签, 英文 articlePrompt 喂给模型)
 BIG_BANG_ARTICLE_OPTIONS: Tuple[Tuple[str, str, str], ...] = (
@@ -284,7 +288,7 @@ class VocabularyWindow(QWidget):
         self._title_label.setStyleSheet(
             f"#vocTitleLabel {{ color: {theme['text_primary']}; font-size: {_T.TYPE_HEAD}px; font-weight: bold; }}"
         )
-        self._close_btn = QPushButton("×")
+        self._close_btn = AnimatedButton("×")
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._close_btn.setStyleSheet(
@@ -308,6 +312,16 @@ class VocabularyWindow(QWidget):
         self._splitter.setHandleWidth(6)
         self._splitter.setStyleSheet(get_splitter_style(theme))
         self._list = QListWidget()
+        try:
+            from .list_anim import TwoLineRowDelegate
+        except ImportError:
+            from src.ui.list_anim import TwoLineRowDelegate
+
+        def _trans_of(word):
+            it = self._vocabulary.get_item(word)
+            return getattr(it, 'translation', '') or '' if it is not None else ''
+
+        self._list.setItemDelegate(TwoLineRowDelegate(self._list, secondary=_trans_of))
         self._list.setMinimumWidth(160)
         # 去掉 Windows 原生样式在当前项外画的黑色焦点框（保留方向键导航）
         try:
@@ -389,7 +403,7 @@ class VocabularyWindow(QWidget):
         trans_float_layout.setContentsMargins(4, 2, 4, 2)
         trans_float_layout.setSpacing(2)
 
-        self._speak_word_btn = QPushButton()
+        self._speak_word_btn = AnimatedButton()
         self._speak_word_btn.setObjectName("vocSpeakWordBtn")
         self._speak_word_btn.setFixedSize(28, 28)
         self._speak_word_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -461,9 +475,9 @@ class VocabularyWindow(QWidget):
         """
         )
         self._search_edit.textChanged.connect(self._reload_list)
-        self._del_btn = QPushButton(t('删除选中'))
-        self._export_btn = QPushButton(t('导出 JSON'))
-        self._clear_btn = QPushButton(t('清空'))
+        self._del_btn = AnimatedButton(t('删除选中'))
+        self._export_btn = AnimatedButton(t('导出 JSON'))
+        self._clear_btn = AnimatedButton(t('清空'))
         for b in (self._del_btn, self._export_btn, self._clear_btn):
             b.setStyleSheet(
                 f"""
@@ -511,8 +525,8 @@ class VocabularyWindow(QWidget):
         for _id, label, prompt in BIG_BANG_ARTICLE_OPTIONS:
             self._bb_article_combo.addItem(t(label), prompt)
         self._bb_article_combo.setStyleSheet(get_combobox_style(theme))
-        self._bb_go_btn = QPushButton(t('生成短文'))
-        self._bb_stop_btn = QPushButton(t('停止'))
+        self._bb_go_btn = AnimatedButton(t('生成短文'))
+        self._bb_stop_btn = AnimatedButton(t('停止'))
         self._bb_stop_btn.setEnabled(False)
         self._bb_go_btn.setStyleSheet(
             f"""
@@ -585,7 +599,7 @@ class VocabularyWindow(QWidget):
         bb_float_layout = QHBoxLayout(self._bb_floating_frame)
         bb_float_layout.setContentsMargins(4, 2, 4, 2)
         bb_float_layout.setSpacing(2)
-        self._bb_speak_btn = QPushButton()
+        self._bb_speak_btn = AnimatedButton()
         self._bb_speak_btn.setObjectName("vocBbSpeakBtn")
         self._bb_speak_btn.setFixedSize(28, 28)
         self._bb_speak_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -689,6 +703,17 @@ class VocabularyWindow(QWidget):
             pass
 
     def _set_big_bang_busy(self, busy: bool) -> None:
+        try:
+            from .busy import start_busy_dots
+        except ImportError:
+            from src.ui.busy import start_busy_dots
+        if busy:
+            start_busy_dots(self._bb_go_btn, t('生成中'))
+        else:
+            _stop = getattr(self._bb_go_btn, '_busy_dots_stop', None)
+            if _stop:
+                _stop()
+            self._bb_go_btn.setText(t('生成短文'))
         self._bb_go_btn.setEnabled(not busy)
         self._bb_stop_btn.setEnabled(busy)
         self._bb_article_combo.setEnabled(not busy)
@@ -815,6 +840,8 @@ class VocabularyWindow(QWidget):
         self._trans_plain.clear()
         if self._list.count() > 0:
             self._list.setCurrentRow(0)
+            # 信号可能被上游阻塞过：强制同步一次详情，防左选中/右详情不一致
+            self._on_selection_changed(self._list.currentItem(), None)
         n = self._list.count()
         if kw:
             self._count_label.setText(t('找到 {0} 条记录', n))
@@ -985,6 +1012,13 @@ class VocabularyWindow(QWidget):
 
 
     def update_theme(self) -> None:
+        try:
+            from .anim_clock import crossfade_repaint
+        except ImportError:
+            from src.ui.anim_clock import crossfade_repaint
+        crossfade_repaint(self, self.update_theme_impl)
+
+    def update_theme_impl(self) -> None:
         try:
             from ..config import get_config
         except ImportError:

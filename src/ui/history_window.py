@@ -18,6 +18,14 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QPoint, pyqtSignal, QRect, QTimer
 from PyQt6.QtGui import QColor, QCursor, QMouseEvent, QIcon, QPainter, QPixmap, QPen, QHideEvent, QShortcut, QKeySequence
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
+try:
+    from .icon_flash import flash_icon, make_check_icon
+except ImportError:
+    from src.ui.icon_flash import flash_icon, make_check_icon
 
 try:
     from ..utils.history import get_history, HistoryItem
@@ -268,7 +276,7 @@ class HistoryWindow(QWidget):
         title_layout.addStretch()
 
         # 导出按钮
-        self._export_btn = QPushButton(t('导出'))
+        self._export_btn = AnimatedButton(t('导出'))
         self._export_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
@@ -285,7 +293,7 @@ class HistoryWindow(QWidget):
         title_layout.addWidget(self._export_btn)
 
         # 清空按钮
-        self._clear_btn = QPushButton(t('清空'))
+        self._clear_btn = AnimatedButton(t('清空'))
         self._clear_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
@@ -302,7 +310,7 @@ class HistoryWindow(QWidget):
         title_layout.addWidget(self._clear_btn)
 
         # 最小化按钮
-        self._minimize_btn = QPushButton("─")
+        self._minimize_btn = AnimatedButton("─")
         self._minimize_btn.setObjectName("minimizeBtn")
         self._minimize_btn.setFixedSize(22, 22)
         self._minimize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -324,7 +332,7 @@ class HistoryWindow(QWidget):
         title_layout.addWidget(self._minimize_btn)
 
         # 最大化按钮
-        self._maximize_btn = QPushButton("□")
+        self._maximize_btn = AnimatedButton("□")
         self._maximize_btn.setObjectName("maximizeBtn")
         self._maximize_btn.setFixedSize(22, 22)
         self._maximize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -347,7 +355,7 @@ class HistoryWindow(QWidget):
         title_layout.addWidget(self._maximize_btn)
 
         # 关闭按钮
-        self._close_btn = QPushButton("×")
+        self._close_btn = AnimatedButton("×")
         self._close_btn.setObjectName("closeBtn")
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -409,6 +417,11 @@ class HistoryWindow(QWidget):
 
         # 历史列表
         self._history_list = QListWidget()
+        try:
+            from .list_anim import MetaRowDelegate
+        except ImportError:
+            from src.ui.list_anim import MetaRowDelegate
+        self._history_list.setItemDelegate(MetaRowDelegate(self._history_list))
         # 去掉 Windows 原生样式在当前项外画的黑色焦点框（保留方向键导航）
         try:
             from .focus_rect import suppress_item_focus_rect
@@ -579,7 +592,7 @@ class HistoryWindow(QWidget):
         btn_layout.setSpacing(10)
 
         # 复制原文按钮
-        self._copy_original_btn = QPushButton(t('复制原文'))
+        self._copy_original_btn = AnimatedButton(t('复制原文'))
         self._copy_original_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['button_bg']};
@@ -597,7 +610,7 @@ class HistoryWindow(QWidget):
         btn_layout.addWidget(self._copy_original_btn)
 
         # 朗读原文按钮 - 使用绘制的播放图标
-        self._speak_original_btn = QPushButton()
+        self._speak_original_btn = AnimatedButton()
         self._speak_original_btn.setObjectName("speakOriginalBtn")
         self._speak_original_btn.setFixedSize(28, 28)
         self._speak_original_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -620,7 +633,7 @@ class HistoryWindow(QWidget):
         btn_layout.addWidget(self._speak_original_btn)
 
         # 复制译文按钮
-        self._copy_btn = QPushButton(t('复制译文'))
+        self._copy_btn = AnimatedButton(t('复制译文'))
         self._copy_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {theme['accent_color']};
@@ -639,7 +652,7 @@ class HistoryWindow(QWidget):
         btn_layout.addWidget(self._copy_btn)
 
         # 朗读译文按钮 - 使用绘制的播放图标
-        self._speak_btn = QPushButton()
+        self._speak_btn = AnimatedButton()
         self._speak_btn.setObjectName("speakTranslatedBtn")
         self._speak_btn.setFixedSize(28, 28)
         self._speak_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -739,6 +752,13 @@ class HistoryWindow(QWidget):
         )
 
     def _apply_theme(self):
+        try:
+            from .anim_clock import crossfade_repaint
+        except ImportError:
+            from src.ui.anim_clock import crossfade_repaint
+        crossfade_repaint(self, self._apply_theme_impl)
+
+    def _apply_theme_impl(self):
         """应用主题"""
         theme = get_theme(self._theme_style)
         if hasattr(self, '_empty_overlay'):
@@ -1190,6 +1210,7 @@ class HistoryWindow(QWidget):
             clipboard = QApplication.clipboard()
             clipboard.setText(self._current_item.original_text)
             self._status_label.setText(t('原文已复制到剪贴板'))
+            flash_icon(self._copy_original_btn, make_check_icon(get_theme()['accent_color']))
 
     def _copy_translated(self):
         """复制译文"""
@@ -1198,6 +1219,7 @@ class HistoryWindow(QWidget):
             clipboard = QApplication.clipboard()
             clipboard.setText(self._current_item.translated_text)
             self._status_label.setText(t('译文已复制到剪贴板'))
+            flash_icon(self._copy_btn, make_check_icon(get_theme()['accent_color']))
 
     def hideEvent(self, event: QHideEvent):
         """关闭/隐藏窗口时停止朗读（与翻译窗口共用 TTS）。"""
@@ -1340,7 +1362,7 @@ class HistoryWindow(QWidget):
         title_layout.addStretch()
 
         # 关闭按钮
-        close_btn = QPushButton("×")
+        close_btn = AnimatedButton("×")
         close_btn.setFixedSize(20, 20)
         close_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1373,7 +1395,7 @@ class HistoryWindow(QWidget):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
 
-        cancel_btn = QPushButton(t('取消'))
+        cancel_btn = AnimatedButton(t('取消'))
         cancel_btn.setFixedSize(80, 32)
         cancel_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1389,7 +1411,7 @@ class HistoryWindow(QWidget):
         """)
         cancel_btn.clicked.connect(dialog.reject)
 
-        ok_btn = QPushButton(t('确定'))
+        ok_btn = AnimatedButton(t('确定'))
         ok_btn.setFixedSize(80, 32)
         ok_btn.setStyleSheet(f"""
             QPushButton {{

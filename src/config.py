@@ -13,16 +13,25 @@ from datetime import datetime
 # 应用名称
 APP_NAME = "QTranslator"
 APP_ID = "com.qtranslator.app"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 BUILD_TIME = "2026-12-13"
 
 # 配置文件结构版本号：升级版本时若需对旧配置文件做一次性迁移，递增此值并实现对应迁移逻辑
 CONFIG_VERSION = 2
 
 # 应用 URLs 和服务配置
-CONTACT_URL = "xxxx"
-UPDATE_CHECK_URL = "http://109.105.111.17:5005/update"
-UPDATE_GITHUB_URL = "https://github.com/SQAG/QTranslator/releases"
+GITHUB_REPO_URL = "https://github.com/RegLance/QTranslator"
+# 帮助窗「联系我们」→ GitHub Issues（原为占位符 "xxxx"，点击打开无效地址）
+CONTACT_URL = GITHUB_REPO_URL + "/issues"
+# 更新下载地址（原指向错误账号下的同名仓库 → 404，仓库实际在 RegLance 名下）
+UPDATE_GITHUB_URL = GITHUB_REPO_URL + "/releases"
+# 更新检查：GitHub Releases API（https）。原为明文 http + 裸 IP 的私人端点，
+# 可被中间人伪造「有新版本」提示，且依赖作者服务器在线；无 Release 时静默返回无更新。
+UPDATE_CHECK_URL = "https://api.github.com/repos/RegLance/QTranslator/releases/latest"
+# 默认翻译 API 端点（原硬编码在 Config._get_default_config() 里，现集中到此处取值）。
+# 注意：这是作者的演示端点，用户应在 设置 → 翻译设置 改成自己的 Base URL，
+# 否则待翻译文本会发往该端点。
+DEFAULT_TRANSLATOR_BASE_URL = "http://109.105.111.17:8000/qsprite/qwenchat"
 
 # 更新检查配置
 TOOL_NAME = "QTranslator"
@@ -30,7 +39,11 @@ CHECK_TIMEOUT = 5  # 请求超时时间（秒），避免网络不通时长时�
 
 # 版本显示配置
 VERSION_AUTHOR = "Reg"  # 翻译窗口版本标签中的作者信息
-UPDATE_INFO_TEXT = """v2.1.0
+UPDATE_INFO_TEXT = """v2.2.0
+• 设置 API 页拆为「翻译 API / 识图翻译 API / AI 对话」三组；语种检测移入「功能」页
+• 服务商下拉新增品牌标识（随主题单色化），滚轮不再误改服务商；识图服务商移至共用勾选下方
+• 连接测试改为弹窗报告成功/失败与排查建议，界面不再保留结果行
+• AI 对话支持发送图片：粘贴 / 拖拽 / 截图，缩略图可移除与放大；模型不支持图片时直接报错\n• 修复 Ctrl+Ins、Del、PgUp、Print、CapsLock 等缩写热键无法注册的问题
 • 快捷键更稳：钩子被系统静默卸载后自动重装（5 分钟看门狗 + 解锁即时感知），保存设置立即生效
 • 设置窗改为六页分类 tab，指示条平滑滑动；主按钮新增按压反馈
 • 动画全局提帧至 ≥120fps；原文/译文框圆角 + 1 物理像素焦点描边（无毛刺）
@@ -39,7 +52,7 @@ UPDATE_INFO_TEXT = """v2.1.0
 • 英文音标改为内置开源词典 ipa-dict 离线匹配（英美双显），不再由模型生成
 • 历史/生词本删除可 6 秒内撤销；空列表显示引导；滚动条闲置淡出
 • 修复浅色主题下历史选中字看不清、焦点框上下偏细等问题
-"""  # 帮助窗口更新信息占位文本
+"""  # 更新日志（中文原文；英文见 utils/i18n_en.py 的同名 giant key）
 
 
 def get_app_data_dir() -> Path:
@@ -247,7 +260,7 @@ class Config:
         return {
             'translator': {
                 'api_key': 'EMPTY',  # API Key
-                'base_url': 'http://109.105.111.17:8000/qsprite/qwenchat',  # API Base URL
+                'base_url': DEFAULT_TRANSLATOR_BASE_URL,  # API Base URL
                 'model': 'qwenchat',  # 模型名称
                 'timeout': 60,  # 请求超时时间（秒）
                 'no_proxy': '109.105.111.17',  # 不使用代理的地址，多个用逗号分隔

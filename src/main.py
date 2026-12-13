@@ -65,6 +65,12 @@ except Exception:
 
 # ── 启动耗时打点：定位慢启动（bootloader/DLL 加载 vs Python 导入 vs 初始化）──
 import time as _boot_time
+try:
+    from .ui.animated_button import AnimatedButton
+    from .ui.scroll_fade import attach_scroll_fade
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
+    from src.ui.scroll_fade import attach_scroll_fade
 _MODULE_ENTER = _boot_time.time()
 
 
@@ -119,6 +125,47 @@ def _startup_timing(label):
 _startup_timing('main 模块导入完成（含 PyQt6/全部依赖加载）')
 
 
+# OpenAI 兼容服务商速查表：(显示名, Base URL, 推荐文本模型, 推荐识图模型)
+# Base URL 一律填到 /v1（智谱为 /api/paas/v4），SDK 自行拼接 /chat/completions。
+_API_PROVIDERS = (
+    ('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini', 'gpt-4o'),
+    ('DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat', ''),
+    ('通义千问（兼容模式）', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus', 'qwen-vl-plus'),
+    ('Kimi（Moonshot）', 'https://api.moonshot.cn/v1', 'moonshot-v1-8k', 'moonshot-v1-8k-vision-preview'),
+    ('智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-flash', 'glm-4v-flash'),
+    ('硅基流动 SiliconFlow', 'https://api.siliconflow.cn/v1', 'deepseek-ai/DeepSeek-V3', 'Qwen/Qwen2.5-VL-72B-Instruct'),
+    ('OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini', 'openai/gpt-4o'),
+    ('Groq', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile', ''),
+    ('本地 Ollama', 'http://localhost:11434/v1', 'qwen2.5:7b', 'llava'),
+)
+
+_API_FORMAT_HINT = '本软件使用 OpenAI 兼容接口（/chat/completions）：Base URL 填到 /v1 为止（智谱为 /api/paas/v4），不要带 /chat/completions。示例：https://api.deepseek.com/v1、https://dashscope.aliyuncs.com/compatible-mode/v1。任何兼容 OpenAI 格式的服务或中转均可；可用下方「服务商」一键填入，再点「测试连接」验证。'
+
+
+def _diagnose_api_error(error: str, base_url: str = '') -> str:
+    """把连接测试的原始报错翻译成可操作的排查建议（OpenAI 兼容接口常见坑）。"""
+    e = (error or '').lower()
+    if '404' in e or 'not found' in e:
+        return t('排查建议：Base URL 路径不对。应填到 /v1 为止（智谱为 /api/paas/v4），不要带 /chat/completions。当前填写：{0}', base_url or '(空)')
+    if '401' in e or 'unauthorized' in e or 'invalid api key' in e \
+            or 'incorrect api key' in e or 'authentication' in e:
+        return t('排查建议：API Key 无效或不属于该服务商，检查是否复制完整、有无多余空格。')
+    if '403' in e or 'forbidden' in e or 'permission' in e:
+        return t('排查建议：Key 无权限，或账号受地区/额度限制。')
+    if '429' in e or 'rate limit' in e or 'quota' in e or 'insufficient' in e or 'balance' in e:
+        return t('排查建议：触发限流或余额/额度不足，稍后重试或充值。')
+    if 'model' in e and ('not exist' in e or 'not found' in e or 'invalid' in e
+                         or 'unknown' in e or 'does not exist' in e):
+        return t('排查建议：模型名不存在，请填服务端支持的模型名（如 deepseek-chat / qwen-plus / gpt-4o-mini）。')
+    if 'timeout' in e or 'timed out' in e:
+        return t('排查建议：请求超时。检查网络/代理，或增大超时；访问境外端点通常需要代理。')
+    if 'ssl' in e or 'certificate' in e:
+        return t('排查建议：TLS/证书错误，检查代理是否拦截 HTTPS，或 Base URL 是否误用 http。')
+    if 'connection' in e or 'connect' in e or 'getaddrinfo' in e or 'network' in e:
+        return t('排查建议：无法建立连接。检查 Base URL 拼写、网络与 No Proxy 设置。')
+    return t('排查建议：确认该服务为 OpenAI 兼容接口（/chat/completions），并核对 Base URL、API Key、Model 三项。')
+
+
 class _CtxProbeEmitter(QObject):
     """上下文探测后台线程 -> 主线程信号桥"""
     done = pyqtSignal(int, int, str)  # (序号, tokens, 来源 api/guess)
@@ -161,6 +208,65 @@ class _ChatApiTestWorker(QThread):
         if not tokens:
             tokens = guess_context_limit(self._model)
         self.ok.emit(int(tokens or 0))
+
+
+class _VisionApiTestWorker(QThread):
+    """识图连通性测试线程：发一条带 1×1 图片的最小多模态请求。
+
+    比纯文本 ping 多验一件事：模型/端点真的接受 image_url 输入，
+    避免「文本通但识图必挂」的配置被误判为可用。
+    """
+    ok = pyqtSignal()
+    fail = pyqtSignal(str)
+
+    def __init__(self, api_key: str, base_url: str, model: str,
+                 timeout: int, parent=None):
+        super().__init__(parent)
+        self._api_key = api_key
+        self._base_url = base_url
+        self._model = model
+        self._timeout = max(5, int(timeout or 60))
+
+    def run(self):
+        try:
+            from openai import OpenAI
+            from PyQt6.QtCore import QBuffer, QIODevice
+            from PyQt6.QtGui import QImage
+            img = QImage(1, 1, QImage.Format.Format_RGB32)
+            img.fill(0xFFFFFFFF)
+            buf = QBuffer()
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            img.save(buf, 'PNG')
+            b64 = bytes(buf.data().toBase64()).decode('ascii')
+            buf.close()
+            client = OpenAI(api_key=self._api_key or 'sk-no-key',
+                            base_url=self._base_url, timeout=self._timeout,
+                            max_retries=0)
+            client.chat.completions.create(
+                model=self._model,
+                messages=[{"role": "user", "content": [
+                    {"type": "text", "text": "ping"},
+                    {"type": "image_url",
+                     "image_url": {"url": "data:image/png;base64," + b64}},
+                ]}],
+                max_tokens=1,
+                stream=False,
+            )
+        except Exception as e:
+            self.fail.emit(str(e).strip() or type(e).__name__)
+            return
+        self.ok.emit()
+
+
+def _diagnose_vision_error(error: str, base_url: str = '') -> str:
+    """识图测试失败诊断：先排除模型名问题，再识别「不支持图片输入」"""
+    e = (error or '').lower()
+    if 'model' in e and ('not exist' in e or 'does not exist' in e
+                         or 'not found' in e or 'unknown' in e):
+        return _diagnose_api_error(error, base_url)
+    if 'image' in e or 'multimodal' in e or 'visual' in e:
+        return t('排查建议：该模型或端点不支持图片输入（image_url）。请换多模态模型，如 qwen-vl-plus / glm-4v-flash / gpt-4o。')
+    return _diagnose_api_error(error, base_url)
 
 
 # ============================================================================
@@ -588,6 +694,21 @@ class _FitComboBox(QComboBox):
         return QSize(min(s.width(), self._HINT_W), s.height())
 
 
+class _NoWheelComboBox(_FitComboBox):
+    """服务商下拉：鼠标悬停滚轮不切换选项。
+
+    滚设置页时指针常掠过下拉，QComboBox 默认会把滚轮当成换选项，
+    极易误改服务商。关闭态忽略滚轮并向上冒泡（设置页继续滚动）；
+    弹出列表打开时滚轮仍交给列表正常滚动。
+    """
+
+    def wheelEvent(self, event):
+        if self.view().isVisible():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
 class SettingsDialog(QWidget):
     """设置对话框（无边框风格）"""
 
@@ -763,7 +884,7 @@ class SettingsDialog(QWidget):
         title_layout.addStretch()
 
         # 关闭按钮
-        self._close_btn = QPushButton("×")
+        self._close_btn = AnimatedButton("×")
         self._close_btn.setObjectName("closeBtn")
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.clicked.connect(self.hide)
@@ -784,16 +905,30 @@ class SettingsDialog(QWidget):
         scroll_layout.setSpacing(16)
         scroll_layout.setContentsMargins(8, 8, 8, 16)
 
-        # API 配置组
-        self._api_group = QGroupBox(t('API 配置'))
+        # 翻译 API 组（API 页第一类）
+        self._api_group = QGroupBox(t('翻译 API'))
         api_layout = QFormLayout(self._api_group)
-        api_layout.setSpacing(10)
-        api_layout.setContentsMargins(12, 20, 12, 12)
         api_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+
+        # 协议格式说明：此前界面无任何提示，用户易把 /chat/completions 全路径填进 Base URL
+        self._api_format_hint_label = QLabel(t(_API_FORMAT_HINT))
+        self._api_format_hint_label.setProperty("class", "hint")
+        self._api_format_hint_label.setWordWrap(True)
+        api_layout.addRow("", self._api_format_hint_label)
+
+        # 服务商一键填入（只填 Base URL；Model 为空时才填推荐模型，不覆盖用户已填）
+        self._provider_label = QLabel(t('服务商:'))
+        self._provider_combo = _NoWheelComboBox()
+        self._provider_combo.setMinimumHeight(32)
+        self._provider_combo.setToolTip(t('选择后自动填入 Base URL；Model 为空时一并填入推荐模型'))
+        self._fill_provider_combo()
+        self._provider_combo.currentIndexChanged.connect(self._on_provider_picked)
+        api_layout.addRow(self._provider_label, self._provider_combo)
 
         self._api_url_edit = QLineEdit()
         self._api_url_edit.setMinimumHeight(32)
         self._api_url_edit.setPlaceholderText("https://api.openai.com/v1")
+        self._api_url_edit.setToolTip(t('OpenAI 兼容接口地址：填到 /v1 为止（智谱为 /api/paas/v4），不要带 /chat/completions'))
         self._api_url_label = QLabel("Base URL:")
         api_layout.addRow(self._api_url_label, self._api_url_edit)
 
@@ -801,6 +936,7 @@ class SettingsDialog(QWidget):
         self._api_key_edit.setMinimumHeight(32)
         self._api_key_edit.setPlaceholderText("sk-...")
         self._api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._api_key_edit.setToolTip(t('服务商控制台申请的 API Key，仅保存在本地配置文件'))
         # 设置右侧边距，为眼睛按钮留出空间
         self._api_key_edit.setTextMargins(0, 0, 32, 0)
         self._api_key_label = QLabel("API Key:")
@@ -808,6 +944,7 @@ class SettingsDialog(QWidget):
         # 创建眼睛按钮（作为 QAction 添加到输入框内部）
         self._api_key_toggle_action = QAction(self._api_key_edit)
         self._api_key_toggle_action.setIcon(self._get_eye_icon(False))  # 默认显示闭眼图标
+        self._api_key_toggle_action.setToolTip(t('显示/隐藏 API Key'))
         self._api_key_toggle_action.triggered.connect(self._toggle_api_key_visibility)
         self._api_key_edit.addAction(self._api_key_toggle_action, QLineEdit.ActionPosition.TrailingPosition)
         
@@ -816,6 +953,7 @@ class SettingsDialog(QWidget):
         self._model_edit = QLineEdit()
         self._model_edit.setMinimumHeight(32)
         self._model_edit.setPlaceholderText("gpt-4o-mini")
+        self._model_edit.setToolTip(t('服务端模型名，如 gpt-4o-mini / deepseek-chat / qwen-plus；推荐 Instruct 模型'))
         self._model_label = QLabel("Model:")
         api_layout.addRow(self._model_label, self._model_edit)
 
@@ -825,43 +963,92 @@ class SettingsDialog(QWidget):
         self._model_hint_label.setWordWrap(True)
         api_layout.addRow("", self._model_hint_label)
 
+        # 连接测试（翻译 API）：用当前表单值发最小请求，无需先保存
+        self._api_test_btn = AnimatedButton(t('测试连接'))
+        self._api_test_btn.setObjectName("apiTestBtn")
+        self._api_test_btn.setMinimumHeight(32)
+        self._api_test_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._api_test_btn.setToolTip(t('用当前填写的 Base URL / API Key / Model 发一条最小请求，验证翻译 API 是否可用（无需先保存）'))
+        self._api_test_btn.clicked.connect(self._on_test_translate_api)
+        self._api_test_label = QLabel(t('连接测试:'))
+        api_layout.addRow(self._api_test_label, self._api_test_btn)
+        self._api_test_worker = None
+        self._api_test_base = ''
+
+        # 识图翻译 API 组（API 页第二类）
+        self._vision_group = QGroupBox(t('识图翻译 API'))
+        vision_layout = QFormLayout(self._vision_group)
+        vision_layout.setSpacing(10)
+        vision_layout.setContentsMargins(12, 20, 12, 12)
+        vision_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+
         # 识图模型设置
         self._vision_shared_check = QCheckBox(t('识图模型与翻译模型相同'))
         self._vision_shared_check.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._vision_shared_check.toggled.connect(self._on_vision_shared_toggled)
-        api_layout.addRow(self._vision_shared_check)
+        vision_layout.addRow(self._vision_shared_check)
+        self._vision_provider_label = QLabel(t('识图服务商:'))
+        self._vision_provider_combo = _NoWheelComboBox()
+        self._vision_provider_combo.setMinimumHeight(32)
+        self._vision_provider_combo.setToolTip(t('选择后自动填入识图 Base URL；识图模型为空时填入推荐多模态模型'))
+        self._fill_vision_provider_combo()
+        self._vision_provider_combo.currentIndexChanged.connect(self._on_vision_provider_picked)
+        vision_layout.addRow(self._vision_provider_label, self._vision_provider_combo)
 
         self._vision_hint_label = QLabel(
             t('取消勾选后可独立配置识图模型的 Base URL、API Key 与 Model；在翻译窗口原文框粘贴图片后，点「翻译/润色/总结」会先识别图片文字。')
         )
         self._vision_hint_label.setProperty("class", "hint")
         self._vision_hint_label.setWordWrap(True)
-        api_layout.addRow("", self._vision_hint_label)
+        vision_layout.addRow("", self._vision_hint_label)
 
         self._vision_api_url_edit = QLineEdit()
         self._vision_api_url_edit.setMinimumHeight(32)
         self._vision_api_url_edit.setPlaceholderText("https://api.openai.com/v1")
         self._vision_api_url_label = QLabel(t('识图 Base URL:'))
-        api_layout.addRow(self._vision_api_url_label, self._vision_api_url_edit)
+        vision_layout.addRow(self._vision_api_url_label, self._vision_api_url_edit)
 
         self._vision_api_key_edit = QLineEdit()
         self._vision_api_key_edit.setMinimumHeight(32)
         self._vision_api_key_edit.setPlaceholderText("sk-...")
         self._vision_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self._vision_api_key_toggle_action = self._attach_key_eye(self._vision_api_key_edit)
         self._vision_api_key_label = QLabel(t('识图 API Key:'))
-        api_layout.addRow(self._vision_api_key_label, self._vision_api_key_edit)
+        vision_layout.addRow(self._vision_api_key_label, self._vision_api_key_edit)
 
         self._vision_model_edit = QLineEdit()
         self._vision_model_edit.setMinimumHeight(32)
         self._vision_model_edit.setPlaceholderText(t('如 qwen-vl-plus'))
         self._vision_model_label = QLabel(t('识图模型:'))
-        api_layout.addRow(self._vision_model_label, self._vision_model_edit)
+        self._vision_api_url_edit.setToolTip(t('识图接口同为 OpenAI 兼容格式，且模型必须支持图片输入（image_url）'))
+        self._vision_model_edit.setToolTip(t('需为多模态模型，如 qwen-vl-plus / glm-4v-flash / gpt-4o'))
+        vision_layout.addRow(self._vision_model_label, self._vision_model_edit)
+
+        # 识图连接测试：共用勾选时测翻译配置的多模态能力，否则测独立识图配置
+        self._vision_test_btn = AnimatedButton(t('测试连接'))
+        self._vision_test_btn.setObjectName("visionApiTestBtn")
+        self._vision_test_btn.setMinimumHeight(32)
+        self._vision_test_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._vision_test_btn.setToolTip(t('用当前识图配置（勾选共用时为翻译配置）发一条带 1×1 图片的最小请求，验证端点与模型是否支持识图（无需先保存）'))
+        self._vision_test_btn.clicked.connect(self._on_test_vision_api)
+        self._vision_test_label = QLabel(t('识图连接测试:'))
+        vision_layout.addRow(self._vision_test_label, self._vision_test_btn)
+        self._vision_test_worker = None
+        self._vision_test_base = ''
+        self._vision_test_model = ''
 
         self._no_proxy_edit = QLineEdit()
         self._no_proxy_edit.setMinimumHeight(32)
         self._no_proxy_edit.setPlaceholderText("localhost,127.0.0.1")
         self._no_proxy_label = QLabel("No Proxy:")
         api_layout.addRow(self._no_proxy_label, self._no_proxy_edit)
+
+        # 语种检测组（功能页）
+        self._lang_detect_group = QGroupBox(t('语种检测'))
+        ld_layout = QFormLayout(self._lang_detect_group)
+        ld_layout.setSpacing(10)
+        ld_layout.setContentsMargins(12, 20, 12, 12)
+        ld_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
 
         self._lang_detect_combo = _FitComboBox()
         self._lang_detect_combo.setMinimumHeight(32)
@@ -874,16 +1061,18 @@ class SettingsDialog(QWidget):
         for lab, val in _lang_items:
             self._lang_detect_combo.addItem(lab, val)
         self._lang_detect_label = QLabel(t('语种检测:'))
-        api_layout.addRow(self._lang_detect_label, self._lang_detect_combo)
+        ld_layout.addRow(self._lang_detect_label, self._lang_detect_combo)
 
         self._lang_detect_hint_label = QLabel(
             t('任一网关请求失败或解析不到语言时，会自动回退使用本地检测。')
         )
         self._lang_detect_hint_label.setProperty("class", "hint")
         self._lang_detect_hint_label.setWordWrap(True)
-        api_layout.addRow("", self._lang_detect_hint_label)
+        ld_layout.addRow("", self._lang_detect_hint_label)
 
         scroll_layout.addWidget(self._api_group)
+        scroll_layout.addWidget(self._vision_group)
+        scroll_layout.addWidget(self._lang_detect_group)
 
         # 外观设置组
         self._theme_group = QGroupBox(t('外观设置'))
@@ -913,7 +1102,7 @@ class SettingsDialog(QWidget):
 
         # 自定义主题：强调色选择器
         self._custom_accent = '#007AFF'
-        self._accent_color_btn = QPushButton()
+        self._accent_color_btn = AnimatedButton()
         self._accent_color_btn.setFixedSize(80, 32)
         self._accent_color_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._accent_color_btn.clicked.connect(self._pick_accent_color)
@@ -922,7 +1111,7 @@ class SettingsDialog(QWidget):
 
         # 自定义主题：背景色选择器
         self._custom_bg = '#2d2d2d'
-        self._bg_color_btn = QPushButton()
+        self._bg_color_btn = AnimatedButton()
         self._bg_color_btn.setFixedSize(80, 32)
         self._bg_color_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._bg_color_btn.clicked.connect(self._pick_bg_color)
@@ -968,7 +1157,7 @@ class SettingsDialog(QWidget):
         hotkey_layout.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
 
         # 翻译窗口快捷键按钮
-        self._hotkey_btn = QPushButton("Ctrl+O")
+        self._hotkey_btn = AnimatedButton("Ctrl+O")
         self._hotkey_btn.setObjectName("hotkeyBtn")
         self._hotkey_btn.setMinimumHeight(32)
         self._hotkey_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -980,7 +1169,7 @@ class SettingsDialog(QWidget):
         hotkey_layout.addRow(self._hotkey_label, self._hotkey_row)
 
         # 写作快捷键按钮
-        self._writing_hotkey_btn = QPushButton("Ctrl+I")
+        self._writing_hotkey_btn = AnimatedButton("Ctrl+I")
         self._writing_hotkey_btn.setObjectName("hotkeyBtn2")
         self._writing_hotkey_btn.setMinimumHeight(32)
         self._writing_hotkey_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -993,7 +1182,7 @@ class SettingsDialog(QWidget):
         )
         hotkey_layout.addRow(self._writing_hotkey_label, self._writing_hotkey_row)
 
-        self._selection_translate_hotkey_btn = QPushButton("Ctrl+`")
+        self._selection_translate_hotkey_btn = AnimatedButton("Ctrl+`")
         self._selection_translate_hotkey_btn.setObjectName("hotkeyBtn3")
         self._selection_translate_hotkey_btn.setMinimumHeight(32)
         self._selection_translate_hotkey_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1006,7 +1195,7 @@ class SettingsDialog(QWidget):
         )
         hotkey_layout.addRow(self._selection_translate_hotkey_label, self._selection_translate_hotkey_row)
 
-        self._ai_chat_hotkey_btn = QPushButton("Ctrl+Shift+P")
+        self._ai_chat_hotkey_btn = AnimatedButton("Ctrl+Shift+P")
         self._ai_chat_hotkey_btn.setObjectName("hotkeyBtn4")
         self._ai_chat_hotkey_btn.setMinimumHeight(32)
         self._ai_chat_hotkey_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1080,6 +1269,7 @@ class SettingsDialog(QWidget):
         self._blacklist_active_layout.setSpacing(4)
 
         self._blacklist_active_scroll = QScrollArea()
+        attach_scroll_fade(self._blacklist_active_scroll)
         self._blacklist_active_scroll.setWidgetResizable(True)
         self._blacklist_active_scroll.setFrameShape(QFrame.Shape.StyledPanel)
         self._blacklist_active_scroll.setMinimumHeight(160)
@@ -1100,6 +1290,7 @@ class SettingsDialog(QWidget):
         self._blacklist_inactive_layout.setSpacing(4)
 
         self._blacklist_inactive_scroll = QScrollArea()
+        attach_scroll_fade(self._blacklist_inactive_scroll)
         self._blacklist_inactive_scroll.setWidgetResizable(True)
         self._blacklist_inactive_scroll.setFrameShape(QFrame.Shape.StyledPanel)
         self._blacklist_inactive_scroll.setMinimumHeight(160)
@@ -1121,7 +1312,7 @@ class SettingsDialog(QWidget):
         self._blacklist_exe_edit = QLineEdit()
         self._blacklist_exe_edit.setPlaceholderText(t('进程名，如 notepad.exe'))
         self._blacklist_exe_edit.setMinimumHeight(32)
-        self._blacklist_add_btn = QPushButton(t('添加'))
+        self._blacklist_add_btn = AnimatedButton(t('添加'))
         self._blacklist_add_btn.setObjectName("blacklistAddBtn")
         self._blacklist_add_btn.setMinimumHeight(32)
         self._blacklist_add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1150,19 +1341,19 @@ class SettingsDialog(QWidget):
 
         ext_btn_row = QHBoxLayout()
         ext_btn_row.setSpacing(4)
-        self._open_actions_dir_btn = QPushButton(t('打开自定义功能目录'))
+        self._open_actions_dir_btn = AnimatedButton(t('打开自定义功能目录'))
         self._open_actions_dir_btn.setMinimumHeight(30)
         self._open_actions_dir_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._open_actions_dir_btn.clicked.connect(self._on_open_actions_dir)
         ext_btn_row.addWidget(self._open_actions_dir_btn)
 
-        self._open_skills_dir_btn = QPushButton(t('打开技能目录'))
+        self._open_skills_dir_btn = AnimatedButton(t('打开技能目录'))
         self._open_skills_dir_btn.setMinimumHeight(30)
         self._open_skills_dir_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._open_skills_dir_btn.clicked.connect(self._on_open_skills_dir)
         ext_btn_row.addWidget(self._open_skills_dir_btn)
 
-        self._open_mcp_cfg_btn = QPushButton(t('打开 MCP 配置'))
+        self._open_mcp_cfg_btn = AnimatedButton(t('打开 MCP 配置'))
         self._open_mcp_cfg_btn.setMinimumHeight(30)
         self._open_mcp_cfg_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self._open_mcp_cfg_btn.clicked.connect(self._on_open_mcp_config)
@@ -1235,11 +1426,20 @@ class SettingsDialog(QWidget):
         chat_api_form.setContentsMargins(0, 4, 0, 0)
         chat_api_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
 
+        self._chat_provider_label = QLabel(t('服务商:'))
+        self._chat_provider_combo = _NoWheelComboBox()
+        self._chat_provider_combo.setMinimumHeight(32)
+        self._chat_provider_combo.setToolTip(t('选择后自动填入 Base URL；Model 为空时一并填入推荐模型'))
+        self._fill_chat_provider_combo()
+        self._chat_provider_combo.currentIndexChanged.connect(self._on_chat_provider_picked)
+        chat_api_form.addRow(self._chat_provider_label, self._chat_provider_combo)
+
         self._chat_api_key_edit = QLineEdit()
         self._chat_api_key_edit.setMinimumHeight(32)
         self._chat_api_key_edit.setPlaceholderText("sk-...")
         self._chat_api_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self._chat_api_key_edit.setTextMargins(0, 0, 32, 0)
+        self._chat_api_key_toggle_action = self._attach_key_eye(self._chat_api_key_edit)
         self._chat_api_key_label = QLabel("API Key:")
         chat_api_form.addRow(self._chat_api_key_label, self._chat_api_key_edit)
 
@@ -1263,7 +1463,7 @@ class SettingsDialog(QWidget):
         self._chat_timeout_label = QLabel("Timeout:")
         chat_api_form.addRow(self._chat_timeout_label, self._chat_timeout_spin)
 
-        self._chat_api_test_btn = QPushButton(t('测试连接'))
+        self._chat_api_test_btn = AnimatedButton(t('测试连接'))
         self._chat_api_test_btn.setObjectName("chatApiTestBtn")
         self._chat_api_test_btn.setMinimumHeight(32)
         self._chat_api_test_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1496,11 +1696,11 @@ class SettingsDialog(QWidget):
         self._pages_stack.setObjectName("settingsPagesStack")
         self._category_pages = []
         _categories = [
-            [self._api_group],                                    # API
+            [self._api_group, self._vision_group, self._chat_group],  # API（翻译/识图/对话）
             [self._theme_group, self._font_group],                # 外观
             [self._hotkey_group],                                 # 快捷键
             [self._blacklist_group, self._toolbar_group],         # 划词
-            [self._chat_group, self._writing_group,
+            [self._lang_detect_group, self._writing_group,
              self._polishing_group, self._tts_group],             # 功能
             [self._translator_window_group, self._sys_group],     # 通用
         ]
@@ -1519,6 +1719,7 @@ class SettingsDialog(QWidget):
             _page.setWidget(_content)
             self._pages_stack.addWidget(_page)
             self._category_pages.append(_page)
+            attach_scroll_fade(_page)
         self._tab_bar.current_changed.connect(self._pages_stack.switch_to)
         # 分数 DPI + 分层窗口：脏区 flush 取整会漏像素，在指示条旧边缘 /
         # 滚动区顶缘留下残影细条。动画每 tick 重绘 tab 带区擦除（整窗重绘
@@ -1546,13 +1747,13 @@ class SettingsDialog(QWidget):
         btn_layout.setSpacing(12)
         btn_layout.addStretch()
 
-        self._cancel_btn = QPushButton(t('取消'))
+        self._cancel_btn = AnimatedButton(t('取消'))
         self._cancel_btn.setObjectName("cancelBtn")
         self._cancel_btn.setFixedHeight(32)
         self._cancel_btn.clicked.connect(self.hide)
         btn_layout.addWidget(self._cancel_btn)
 
-        self._save_btn = QPushButton(t('保存'))
+        self._save_btn = AnimatedButton(t('保存'))
         self._save_btn.setObjectName("saveBtn")
         self._save_btn.setFixedHeight(32)
         self._save_btn.clicked.connect(self._save_settings)
@@ -1697,18 +1898,23 @@ class SettingsDialog(QWidget):
             /* 分组框 */
             QGroupBox {{
                 color: {t['group_title']};
+                font-family: "Microsoft YaHei", "Malgun Gothic", "Yu Gothic UI", "Noto Sans CJK SC", sans-serif;
                 font-size: {_T.TYPE_TITLE}px;
                 font-weight: bold;
                 border: 1px solid {t['border_color']};
-                border-radius: {_T.R_CTRL}px;
-                margin-top: 12px;
-                padding-top: 8px;
-                background-color: transparent;
+                border-radius: {_T.R_WIN}px;
+                margin-top: 20px;
+                padding: 10px 8px 8px 8px;
+                background-color: {t['bg_secondary']};
             }}
             QGroupBox::title {{
                 subcontrol-origin: margin;
                 left: 10px;
-                padding: 0 4px;
+                padding: 0 6px;
+                /* 标题坐在卡片上方的页面底色上：用页面色而非卡片色，
+                   避免浅色主题下标题背后出现白色块（用户反馈） */
+                background-color: {t['bg_color']};
+                border-radius: {_T.R_SMALL}px;
             }}
 
             /* 表单标签（默认） */
@@ -2076,12 +2282,12 @@ class SettingsDialog(QWidget):
 
         exe_key = str(entry.get("exe", ""))
         if side == "active":
-            action_btn = QPushButton("→")
+            action_btn = AnimatedButton("→")
             action_btn.setObjectName("blacklistMoveOutBtn")
             action_btn.setToolTip(t('移出黑名单'))
             action_btn.clicked.connect(lambda _checked=False, e=exe_key: self._on_move_blacklist_out(e))
         else:
-            action_btn = QPushButton("←")
+            action_btn = AnimatedButton("←")
             action_btn.setObjectName("blacklistMoveInBtn")
             action_btn.setToolTip(t('加入黑名单'))
             action_btn.clicked.connect(lambda _checked=False, e=exe_key: self._on_move_blacklist_in(e))
@@ -2287,11 +2493,21 @@ class SettingsDialog(QWidget):
 
         super().keyPressEvent(event)
 
+    def _fade_check_icon(self, cb, checked: bool):
+        """勾选图标 120ms 交叉淡入（三个 toggled handler 统一入口，
+        含 API 页两个共用配置勾选——此前它们瞬时 setIcon 漏了动画）。"""
+        try:
+            from .ui.icon_flash import crossfade_icon
+        except ImportError:
+            from src.ui.icon_flash import crossfade_icon
+        crossfade_icon(cb, cb.icon(),
+                       self._cached_check_icon if checked else self._cached_uncheck_icon)
+
     def _on_checkbox_toggled(self, checked: bool):
         """复选框状态改变时更新图标（使用缓存图标）并处理互斥逻辑"""
         sender = self.sender()
         if sender and hasattr(self, '_cached_check_icon'):
-            sender.setIcon(self._cached_check_icon if checked else self._cached_uncheck_icon)
+            self._fade_check_icon(sender, checked)
         
         # 处理固定窗口高度和固定窗口大小的互斥逻辑
         if sender == self._fixed_height_check and checked:
@@ -2309,6 +2525,24 @@ class SettingsDialog(QWidget):
         if hasattr(self, '_api_key_toggle_action'):
             current_mode = self._api_key_edit.echoMode()
             self._api_key_toggle_action.setIcon(self._get_eye_icon(current_mode == QLineEdit.EchoMode.Normal))
+        for _act, _edit in (
+                (getattr(self, '_vision_api_key_toggle_action', None),
+                 getattr(self, '_vision_api_key_edit', None)),
+                (getattr(self, '_chat_api_key_toggle_action', None),
+                 getattr(self, '_chat_api_key_edit', None))):
+            if _act is not None and _edit is not None:
+                _act.setIcon(self._get_eye_icon(
+                    _edit.echoMode() == QLineEdit.EchoMode.Normal))
+        # 服务商标识随主题单色化刷新
+        if hasattr(self, '_provider_combo'):
+            self._apply_provider_icons(self._provider_combo,
+                                       [n for n, _u, _m, _v in _API_PROVIDERS])
+        if hasattr(self, '_vision_provider_combo'):
+            self._apply_provider_icons(self._vision_provider_combo,
+                                       [n for n, _u, _m, v in _API_PROVIDERS if v])
+        if hasattr(self, '_chat_provider_combo'):
+            self._apply_provider_icons(self._chat_provider_combo,
+                                       [n for n, _u, _m, _v in _API_PROVIDERS])
 
     def _title_bar_rect_in_window(self) -> QRect:
         """标题栏在窗口坐标系下的矩形（含 content_layout 上边距，勿用 pos.y()<=28）。"""
@@ -2722,7 +2956,7 @@ class SettingsDialog(QWidget):
         """勾选「识图模型与翻译模型相同」时置灰识图独立配置字段"""
         if hasattr(self, '_cached_check_icon'):
             cb = self._vision_shared_check
-            cb.setIcon(self._cached_check_icon if checked else self._cached_uncheck_icon)
+            self._fade_check_icon(cb, checked)
         enabled = not checked
         self._vision_api_url_edit.setEnabled(enabled)
         self._vision_api_url_label.setEnabled(enabled)
@@ -2730,18 +2964,22 @@ class SettingsDialog(QWidget):
         self._vision_api_key_label.setEnabled(enabled)
         self._vision_model_edit.setEnabled(enabled)
         self._vision_model_label.setEnabled(enabled)
+        self._vision_provider_combo.setEnabled(enabled)
+        self._vision_provider_label.setEnabled(enabled)
 
     def _on_chat_shared_api_toggled(self, checked: bool):
         """勾选'与翻译共用 API'时置灰 AI 对话独立 API 字段"""
         if hasattr(self, '_cached_check_icon'):
             cb = self._chat_shared_api_check
-            cb.setIcon(self._cached_check_icon if checked else self._cached_uncheck_icon)
+            self._fade_check_icon(cb, checked)
         enabled = not checked
         self._chat_api_key_edit.setEnabled(enabled)
         self._chat_api_url_edit.setEnabled(enabled)
         self._chat_model_edit.setEnabled(enabled)
         self._chat_timeout_spin.setEnabled(enabled)
         self._chat_api_test_btn.setEnabled(enabled)
+        self._chat_provider_combo.setEnabled(enabled)
+        self._chat_provider_label.setEnabled(enabled)
 
     def _on_test_chat_api(self):
         """测试 AI 对话独立 API 连通性：后台线程发最小请求，
@@ -2758,7 +2996,11 @@ class SettingsDialog(QWidget):
                 and self._chat_api_test_worker.isRunning():
             return
         self._chat_api_test_btn.setEnabled(False)
-        self._chat_api_test_btn.setText(t('测试中…'))
+        try:
+            from .ui.busy import start_busy_dots
+        except ImportError:
+            from src.ui.busy import start_busy_dots
+        start_busy_dots(self._chat_api_test_btn, t('测试中'))
         self._chat_api_test_worker = _ChatApiTestWorker(
             key, base, model, int(self._chat_timeout_spin.value()), self)
         self._chat_api_test_worker.ok.connect(self._on_chat_api_test_ok)
@@ -2783,17 +3025,199 @@ class SettingsDialog(QWidget):
     def _on_chat_api_test_fail(self, error: str):
         """测试不通：提示用户，回退继续用和翻译一样的模型配置"""
         log_info(f"[settings] _on_chat_api_test_fail error={error!r}")
+        hint = _diagnose_api_error(error, self._chat_api_url_edit.text().strip())
         self._show_modal_message_box(
             QMessageBox.Icon.Warning, t('测试失败'),
-            t('无法连接该 API：\n{0}\n\n对话将继续使用与翻译相同的模型配置。', error))
+            t('无法连接该 API：\n{0}\n\n{1}\n\n对话将继续使用与翻译相同的模型配置。', error, hint))
         # 回退到"与翻译共用 API"（toggled 会自动置灰独立 API 字段）
         self._chat_shared_api_check.setChecked(True)
 
     def _on_chat_api_test_done(self):
         """测试收尾：恢复按钮文案与启用态"""
+        _stop = getattr(self._chat_api_test_btn, '_busy_dots_stop', None)
+        if _stop:
+            _stop()
         self._chat_api_test_btn.setText(t('测试连接'))
         self._chat_api_test_btn.setEnabled(
             not self._chat_shared_api_check.isChecked())
+
+    def _apply_provider_icons(self, combo, names):
+        """给服务商下拉逐行挂品牌标识（主题色单色化；占位行不挂）。"""
+        try:
+            from .ui.provider_icons import provider_icon
+        except ImportError:
+            from src.ui.provider_icons import provider_icon
+        combo.setIconSize(QSize(16, 16))
+        th = get_theme()
+        for i, nm in enumerate(names, start=1):
+            combo.setItemData(i, provider_icon(nm, th), Qt.ItemDataRole.DecorationRole)
+
+    # ---- 翻译 API：服务商一键填入 / 连接测试 ----
+    def _fill_provider_combo(self):
+        """重建服务商下拉（语言切换时复用；itemData 为 (base_url, model)）"""
+        combo = self._provider_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(t('快速填入服务商…'), None)
+        for name, url, model, _vision in _API_PROVIDERS:
+            combo.addItem(t(name), (url, model))
+        combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+        self._apply_provider_icons(combo, [n for n, _u, _m, _v in _API_PROVIDERS])
+
+    def _fill_vision_provider_combo(self):
+        """识图服务商下拉：只列出有多模态模型的服务商"""
+        combo = self._vision_provider_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(t('快速填入服务商…'), None)
+        for name, url, _model, vision in _API_PROVIDERS:
+            if vision:
+                combo.addItem(t(name), (url, vision))
+        combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+        self._apply_provider_icons(
+            combo, [n for n, _u, _m, v in _API_PROVIDERS if v])
+
+    def _on_provider_picked(self, index):
+        data = self._provider_combo.itemData(index)
+        if not data:
+            return
+        url, model = data
+        self._api_url_edit.setText(url)
+        if not self._model_edit.text().strip():
+            self._model_edit.setText(model)
+        log_info(f"[settings] 服务商一键填入 base={url!r} model={model!r}")
+
+    def _on_vision_provider_picked(self, index):
+        data = self._vision_provider_combo.itemData(index)
+        if not data:
+            return
+        url, model = data
+        self._vision_api_url_edit.setText(url)
+        if not self._vision_model_edit.text().strip():
+            self._vision_model_edit.setText(model)
+        log_info(f"[settings] 识图服务商一键填入 base={url!r} model={model!r}")
+
+    def _fill_chat_provider_combo(self):
+        """重建对话服务商下拉（语言切换时复用；itemData 为 (base_url, model)）"""
+        combo = self._chat_provider_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem(t('快速填入服务商…'), None)
+        for name, url, model, _vision in _API_PROVIDERS:
+            combo.addItem(t(name), (url, model))
+        combo.setCurrentIndex(0)
+        combo.blockSignals(False)
+        self._apply_provider_icons(combo, [n for n, _u, _m, _v in _API_PROVIDERS])
+
+    def _on_chat_provider_picked(self, index):
+        data = self._chat_provider_combo.itemData(index)
+        if not data:
+            return
+        url, model = data
+        self._chat_api_url_edit.setText(url)
+        if not self._chat_model_edit.text().strip():
+            self._chat_model_edit.setText(model)
+        log_info(f"[settings] 对话服务商一键填入 base={url!r} model={model!r}")
+
+    def _on_test_translate_api(self):
+        """测试翻译 API 连通性：后台线程发最小请求，失败给可操作排查建议"""
+        base = self._api_url_edit.text().strip()
+        key = self._api_key_edit.text().strip()
+        model = self._model_edit.text().strip()
+        log_info(f"[settings] _on_test_translate_api 点击 base={base!r} model={model!r}")
+        if not base or not model:
+            self._show_modal_message_box(
+                QMessageBox.Icon.Warning, t('测试失败'), t('请先填写 Base URL 和 Model。'))
+            return
+        if self._api_test_worker is not None and self._api_test_worker.isRunning():
+            return
+        self._api_test_base = base
+        self._api_test_btn.setEnabled(False)
+        try:
+            from .ui.busy import start_busy_dots
+        except ImportError:
+            from src.ui.busy import start_busy_dots
+        start_busy_dots(self._api_test_btn, t('测试中'))
+        timeout = int(self._config.get('translator.timeout', 60) or 60)
+        self._api_test_worker = _ChatApiTestWorker(key, base, model, timeout, self)
+        self._api_test_worker.ok.connect(self._on_translate_api_test_ok)
+        self._api_test_worker.fail.connect(self._on_translate_api_test_fail)
+        self._api_test_worker.finished.connect(self._on_translate_api_test_done)
+        self._api_test_worker.start()
+
+    def _on_translate_api_test_ok(self, tokens: int):
+        log_info(f"[settings] _on_translate_api_test_ok tokens={tokens}")
+        self._show_modal_message_box(
+            QMessageBox.Icon.Information, t('测试通过'),
+            t('API 连接正常，翻译功能可直接使用。\n当前模型：{0}\n点击保存后配置生效。', self._model_edit.text().strip()))
+
+    def _on_translate_api_test_fail(self, error: str):
+        log_info(f"[settings] _on_translate_api_test_fail error={error!r}")
+        hint = _diagnose_api_error(error, self._api_test_base)
+        self._show_modal_message_box(
+            QMessageBox.Icon.Warning, t('测试失败'), t('无法连接该 API：\n{0}\n\n{1}', error, hint))
+
+    def _on_translate_api_test_done(self):
+        _stop = getattr(self._api_test_btn, '_busy_dots_stop', None)
+        if _stop:
+            _stop()
+        self._api_test_btn.setText(t('测试连接'))
+        self._api_test_btn.setEnabled(True)
+
+    def _on_test_vision_api(self):
+        """测试识图通路：共用勾选时用翻译配置，否则用独立识图配置（均取未保存表单值）"""
+        if self._vision_shared_check.isChecked():
+            base = self._api_url_edit.text().strip()
+            key = self._api_key_edit.text().strip()
+            model = self._model_edit.text().strip()
+            timeout = int(self._config.get('translator.timeout', 60) or 60)
+        else:
+            base = self._vision_api_url_edit.text().strip()
+            key = self._vision_api_key_edit.text().strip()
+            model = self._vision_model_edit.text().strip()
+            timeout = int(self._config.get('vision.timeout', 60) or 60)
+        log_info(f"[settings] _on_test_vision_api 点击 shared={self._vision_shared_check.isChecked()} base={base!r} model={model!r}")
+        if not base or not model:
+            self._show_modal_message_box(
+                QMessageBox.Icon.Warning, t('测试失败'), t('请先填写 Base URL 和 Model。'))
+            return
+        if self._vision_test_worker is not None and self._vision_test_worker.isRunning():
+            return
+        self._vision_test_base = base
+        self._vision_test_model = model
+        self._vision_test_btn.setEnabled(False)
+        try:
+            from .ui.busy import start_busy_dots
+        except ImportError:
+            from src.ui.busy import start_busy_dots
+        start_busy_dots(self._vision_test_btn, t('测试中'))
+        self._vision_test_worker = _VisionApiTestWorker(key, base, model, timeout, self)
+        self._vision_test_worker.ok.connect(self._on_vision_api_test_ok)
+        self._vision_test_worker.fail.connect(self._on_vision_api_test_fail)
+        self._vision_test_worker.finished.connect(self._on_vision_api_test_done)
+        self._vision_test_worker.start()
+
+    def _on_vision_api_test_ok(self):
+        log_info("[settings] _on_vision_api_test_ok")
+        self._show_modal_message_box(
+            QMessageBox.Icon.Information, t('测试通过'),
+            t('识图 API 连接正常，模型支持图片输入。\n当前识图模型：{0}', self._vision_test_model))
+
+    def _on_vision_api_test_fail(self, error: str):
+        log_info(f"[settings] _on_vision_api_test_fail error={error!r}")
+        hint = _diagnose_vision_error(error, self._vision_test_base)
+        self._show_modal_message_box(
+            QMessageBox.Icon.Warning, t('测试失败'),
+            t('无法连接该 API：\n{0}\n\n{1}', error, hint))
+
+    def _on_vision_api_test_done(self):
+        _stop = getattr(self._vision_test_btn, '_busy_dots_stop', None)
+        if _stop:
+            _stop()
+        self._vision_test_btn.setText(t('测试连接'))
+        self._vision_test_btn.setEnabled(True)
 
     def _repaint_tab_band(self, full: bool = False):
         """擦除分数 DPI 下脏区取整漏像素留下的残影细条。
@@ -2825,7 +3249,7 @@ class SettingsDialog(QWidget):
         self._scroll_repaint_timer.start()
 
     def _on_theme_combo_changed(self, index):
-        """主题下拉框选项变更时，控制自定义颜色选择器的可见性"""
+        # 主题下拉框选项变更时，控制自定义颜色选择器的可见性
         self._update_custom_color_visibility()
 
     def _on_language_combo_changed(self, index):
@@ -2848,7 +3272,36 @@ class SettingsDialog(QWidget):
             return
         self._title_label.setText(t('设置'))
         self._tab_bar.set_tab_texts([t(k) for k in self._tab_label_keys])
-        self._api_group.setTitle(t('API 配置'))
+        self._api_group.setTitle(t('翻译 API'))
+        self._vision_group.setTitle(t('识图翻译 API'))
+        self._api_format_hint_label.setText(t(_API_FORMAT_HINT))
+        self._provider_label.setText(t('服务商:'))
+        self._provider_combo.setToolTip(t('选择后自动填入 Base URL；Model 为空时一并填入推荐模型'))
+        self._fill_provider_combo()
+        self._api_url_edit.setToolTip(t('OpenAI 兼容接口地址：填到 /v1 为止（智谱为 /api/paas/v4），不要带 /chat/completions'))
+        self._api_key_edit.setToolTip(t('服务商控制台申请的 API Key，仅保存在本地配置文件'))
+        self._model_edit.setToolTip(t('服务端模型名，如 gpt-4o-mini / deepseek-chat / qwen-plus；推荐 Instruct 模型'))
+        self._api_test_label.setText(t('连接测试:'))
+        self._api_test_btn.setToolTip(t('用当前填写的 Base URL / API Key / Model 发一条最小请求，验证翻译 API 是否可用（无需先保存）'))
+        if self._api_test_worker is None or not self._api_test_worker.isRunning():
+            self._api_test_btn.setText(t('测试连接'))
+        self._vision_provider_label.setText(t('识图服务商:'))
+        self._vision_provider_combo.setToolTip(t('选择后自动填入识图 Base URL；识图模型为空时填入推荐多模态模型'))
+        self._fill_vision_provider_combo()
+        self._vision_api_url_edit.setToolTip(t('识图接口同为 OpenAI 兼容格式，且模型必须支持图片输入（image_url）'))
+        self._vision_model_edit.setToolTip(t('需为多模态模型，如 qwen-vl-plus / glm-4v-flash / gpt-4o'))
+        self._chat_provider_label.setText(t('服务商:'))
+        self._chat_provider_combo.setToolTip(t('选择后自动填入 Base URL；Model 为空时一并填入推荐模型'))
+        self._fill_chat_provider_combo()
+        self._vision_test_label.setText(t('识图连接测试:'))
+        self._vision_test_btn.setToolTip(t('用当前识图配置（勾选共用时为翻译配置）发一条带 1×1 图片的最小请求，验证端点与模型是否支持识图（无需先保存）'))
+        if self._vision_test_worker is None or not self._vision_test_worker.isRunning():
+            self._vision_test_btn.setText(t('测试连接'))
+        for _act in (getattr(self, '_api_key_toggle_action', None),
+                     getattr(self, '_vision_api_key_toggle_action', None),
+                     getattr(self, '_chat_api_key_toggle_action', None)):
+            if _act is not None:
+                _act.setToolTip(t('显示/隐藏 API Key'))
         self._model_hint_label.setText(t('推荐使用Instruct模型，Thinking模型响应会比较慢'))
         self._vision_shared_check.setText(t('识图模型与翻译模型相同'))
         self._vision_hint_label.setText(t('取消勾选后可独立配置识图模型的 Base URL、API Key 与 Model；在翻译窗口原文框粘贴图片后，点「翻译/润色/总结」会先识别图片文字。'))
@@ -2856,6 +3309,7 @@ class SettingsDialog(QWidget):
         self._vision_api_key_label.setText(t('识图 API Key:'))
         self._vision_model_edit.setPlaceholderText(t('如 qwen-vl-plus'))
         self._vision_model_label.setText(t('识图模型:'))
+        self._lang_detect_group.setTitle(t('语种检测'))
         self._lang_detect_label.setText(t('语种检测:'))
         self._lang_detect_hint_label.setText(t('任一网关请求失败或解析不到语言时，会自动回退使用本地检测。'))
         self._theme_group.setTitle(t('外观设置'))
@@ -2968,18 +3422,47 @@ class SettingsDialog(QWidget):
         self._bg_color_btn.setVisible(is_custom)
 
     def _update_color_btn_style(self, btn, hex_color):
-        """更新颜色按钮的背景色显示"""
+        """色块选中标识（清单 19）：2px 外圈 ring + 内部 ✓，✓ 按亮度自动黑白。"""
+        from PyQt6.QtGui import QColor
+        try:
+            from .ui.icon_flash import make_check_icon
+        except ImportError:
+            from src.ui.icon_flash import make_check_icon
+        c = QColor(hex_color)
+        lum = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) / 255.0
+        fg = '#ffffff' if lum < 0.55 else '#000000'
+        btn.setIcon(make_check_icon(fg))
+        btn.setIconSize(QSize(14, 14))
         btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: {hex_color};
-                border: 1px solid {self._theme.get('border_color', '#3d3d3d')};
+                border: 2px solid {self._theme.get('accent_color', '#007AFF')};
                 border-radius: {_T.R_CTRL}px;
             }}
             QPushButton:hover {{
-                border-color: {self._theme.get('accent_color', '#007AFF')};
-                border-width: 2px;
+                border-color: {fg};
             }}
         """)
+
+    def _attach_key_eye(self, edit):
+        """给 API Key 输入框挂睁眼/闭眼明文切换按钮（与翻译 API Key 同款）"""
+        edit.setTextMargins(0, 0, 32, 0)
+        action = QAction(edit)
+        action.setIcon(self._get_eye_icon(False))
+        action.setToolTip(t('显示/隐藏 API Key'))
+        action.triggered.connect(
+            lambda _checked=False, e=edit, a=action: self._toggle_key_visibility(e, a))
+        edit.addAction(action, QLineEdit.ActionPosition.TrailingPosition)
+        return action
+
+    def _toggle_key_visibility(self, edit, action):
+        """通用明文切换：翻译/识图/对话三个 Key 共用"""
+        if edit.echoMode() == QLineEdit.EchoMode.Password:
+            edit.setEchoMode(QLineEdit.EchoMode.Normal)
+            action.setIcon(self._get_eye_icon(True))
+        else:
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+            action.setIcon(self._get_eye_icon(False))
 
     def _toggle_api_key_visibility(self):
         """切换 API Key 显示/隐藏"""
@@ -4901,7 +5384,7 @@ def main():
     try:
         run_first_run_language_check()
     except Exception as e:
-        logger.warning(f'[FirstRun] 语言选择窗异常，跳过: {e}')
+        log_warning(f'[FirstRun] 语言选择窗异常，跳过: {e}')
 
     splash = SplashScreen()
     splash.show_splash()

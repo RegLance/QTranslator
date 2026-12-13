@@ -114,7 +114,7 @@ Enable "Show polish diff" and the original vs. polished text is compared at **wo
 ### First Run
 
 1. Right-click the tray icon → **Settings**
-2. Configure API Key, Base URL, Model
+2. Configure API Key, Base URL, Model (OpenAI-compatible; autofill via the "Provider" dropdown, verify with "Test connection")
 3. For image translation, configure the vision model on the same page (or check "Same model for vision")
 4. Save — you're ready
 
@@ -208,6 +208,29 @@ All global hotkeys are rebindable under **Settings → Hotkeys**.
 ## ⚙️ Configuration
 
 Configuration file **`config.yaml`** lives in the app data directory (**Windows**: `%LOCALAPPDATA%\QTranslator`).
+
+### API format (OpenAI-compatible) & provider cheat sheet
+
+Translate / Polish / Summarize / vocabulary passages / AI Chat / vision all use the **OpenAI-compatible API**: `POST {Base URL}/chat/completions`.
+
+- **Base URL ends at `/v1`** (Zhipu uses `/api/paas/v4`) — do **not** append `/chat/completions`; the app adds it
+- Any OpenAI-compatible service or gateway (OneAPI / NewAPI, etc.) works
+- Settings → API offers a **"Provider" dropdown** that autofills Base URL and a recommended model, plus a **"Test connection"** button that sends a minimal request with the values currently entered (**no need to save first**); failures come with actionable hints (path / key permissions / model name / rate limit / timeout / proxy)
+- The **vision** model must additionally accept image input (`image_url`), e.g. `qwen-vl-plus`, `glm-4v-flash`, `gpt-4o`
+
+| Provider | Base URL | Suggested text model | Suggested vision model |
+| --- | --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` | `gpt-4o` |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` | — |
+| Qwen (compatible mode) | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | `qwen-vl-plus` |
+| Kimi (Moonshot) | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `moonshot-v1-8k-vision-preview` |
+| Zhipu GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | `glm-4v-flash` |
+| SiliconFlow | `https://api.siliconflow.cn/v1` | `deepseek-ai/DeepSeek-V3` | `Qwen/Qwen2.5-VL-72B-Instruct` |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` | `openai/gpt-4o` |
+| Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | — |
+| Local Ollama | `http://localhost:11434/v1` | `qwen2.5:7b` | `llava` |
+
+> Model names follow the provider console; the table lists common working values. A passing "Test connection" means the combination works.
 
 ```yaml
 translator:
@@ -320,6 +343,16 @@ QTranslator/
 pip install -r requirements.txt
 cd native && npm install
 python src/main.py
+```
+
+**Embedded Node.js runtime**
+
+The repo ships `native/node/win-x64/node.exe` (v20.12.0), so a fresh clone can build immediately and **end users do not need Node.js installed**.
+When running from source without that file, installing system Node.js (>=18) is enough. To change the version or restore the file:
+
+```bash
+python scripts/prepare_node_runtime.py                      # official source + SHA256 verification
+python scripts/prepare_node_runtime.py --mirror npmmirror    # faster mirror in China
 ```
 
 **Portable build**

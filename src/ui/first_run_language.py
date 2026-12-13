@@ -12,6 +12,10 @@ from typing import Optional
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QPushButton)
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
 
 try:
     from ..utils.logger import get_logger
@@ -64,8 +68,8 @@ class FirstRunLanguageDialog(QDialog):
 
         row = QHBoxLayout()
         row.setSpacing(12)
-        zh = QPushButton('中文')
-        en = QPushButton('English')
+        zh = AnimatedButton('中文')
+        en = AnimatedButton('English')
         zh.setCursor(Qt.CursorShape.PointingHandCursor)
         en.setCursor(Qt.CursorShape.PointingHandCursor)
         zh.clicked.connect(lambda: self._pick('zh'))
@@ -80,6 +84,11 @@ class FirstRunLanguageDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
         layout.addStretch(1)
+        try:
+            from .entrance import install_entrance
+        except ImportError:
+            from src.ui.entrance import install_entrance
+        install_entrance(self)
 
     def _pick(self, lang: str):
         self.choice = lang

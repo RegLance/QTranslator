@@ -209,3 +209,27 @@ def animate_float(parent, start: float, end: float, duration_ms: int,
     driver.finished.connect(_cleanup)
     driver.start()
     return driver
+
+def crossfade_repaint(widget, apply_fn, ms=160):
+    """换主题等整窗重样式：抓旧帧→应用新样式→旧帧覆盖层淡出（交叉淡入）。
+
+    覆盖层是静态 pixmap 的顶层子 QLabel，不挂在滚动内容上，
+    分数 DPI 下无亚像素伪影；窗口不可见时直接应用不做动画。
+    """
+    if not widget.isVisible():
+        apply_fn()
+        return
+    from PyQt6.QtWidgets import QLabel, QGraphicsOpacityEffect
+    old = widget.grab()
+    apply_fn()
+    ov = QLabel(widget)
+    ov.setPixmap(old)
+    ov.setScaledContents(True)
+    ov.setGeometry(widget.rect())
+    ov.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+    ov.show()
+    ov.raise_()
+    eff = QGraphicsOpacityEffect(ov)
+    ov.setGraphicsEffect(eff)
+    animate_float(ov, 1.0, 0.0, ms, eff.setOpacity,
+                  on_finished=ov.deleteLater)

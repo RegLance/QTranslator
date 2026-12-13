@@ -22,6 +22,14 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal, QPoint, QRect, QRectF, QPointF, QTimer, QPropertyAnimation, QEasingCurve, QSize, QBuffer, QByteArray, QIODevice
 from PyQt6.QtGui import QColor, QCursor, QMouseEvent, QKeySequence, QIcon, QFont, QFontMetrics, QPixmap, QImage, QPainter, QPen, QBrush, QLinearGradient, QPolygonF
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
+try:
+    from .icon_flash import flash_icon, make_check_icon
+except ImportError:
+    from src.ui.icon_flash import flash_icon, make_check_icon
 
 try:
     from ..utils.theme import (
@@ -1045,7 +1053,7 @@ class TranslatorWindow(QWidget):
         title_layout.addStretch()
 
         # 更新按钮（初始隐藏，检测到新版本时显示）
-        self._update_btn = QPushButton("⬆️")
+        self._update_btn = AnimatedButton("⬆️")
         self._update_btn.setObjectName("updateBtn")
         self._update_btn.setFixedSize(22, 22)
         self._update_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1062,11 +1070,12 @@ class TranslatorWindow(QWidget):
             }}
         """)
         self._update_btn.clicked.connect(self._on_update_clicked)
+        self._update_btn.clicked.connect(self._stop_update_breathe)
         self._update_btn.hide()  # 默认隐藏
         title_layout.addWidget(self._update_btn)
 
         # AI 按钮（打开 AI 对话窗口）
-        self._ai_btn = QPushButton("AI")
+        self._ai_btn = AnimatedButton("AI")
         self._ai_btn.setObjectName("aiBtn")
         self._ai_btn.setFixedSize(22, 22)
         self._ai_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1090,7 +1099,7 @@ class TranslatorWindow(QWidget):
         title_layout.addWidget(self._ai_btn)
 
         # 帮助按钮
-        self._help_btn = QPushButton("?")
+        self._help_btn = AnimatedButton("?")
         self._help_btn.setObjectName("helpBtn")
         self._help_btn.setFixedSize(22, 22)
         self._help_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1114,7 +1123,7 @@ class TranslatorWindow(QWidget):
         title_layout.addWidget(self._help_btn)
 
         # 设置按钮
-        self._settings_btn = QPushButton("⛭")
+        self._settings_btn = AnimatedButton("⛭")
         self._settings_btn.setObjectName("settingsBtn")
         self._settings_btn.setFixedSize(22, 22)
         self._settings_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1136,7 +1145,7 @@ class TranslatorWindow(QWidget):
         title_layout.addWidget(self._settings_btn)
 
         # 最小化按钮
-        self._minimize_btn = QPushButton("─")
+        self._minimize_btn = AnimatedButton("─")
         self._minimize_btn.setObjectName("minimizeBtn")
         self._minimize_btn.setFixedSize(22, 22)
         self._minimize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1159,7 +1168,7 @@ class TranslatorWindow(QWidget):
         title_layout.addWidget(self._minimize_btn)
 
         # 最大化按钮
-        self._maximize_btn = QPushButton("□")
+        self._maximize_btn = AnimatedButton("□")
         self._maximize_btn.setObjectName("maximizeBtn")
         self._maximize_btn.setFixedSize(22, 22)
         self._maximize_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1183,7 +1192,7 @@ class TranslatorWindow(QWidget):
         title_layout.addWidget(self._maximize_btn)
 
         # 关闭按钮
-        self._close_btn = QPushButton("×")
+        self._close_btn = AnimatedButton("×")
         self._close_btn.setObjectName("closeBtn")
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1739,6 +1748,8 @@ class TranslatorWindow(QWidget):
                 lang = self._lang_combo.currentData()
                 voc.put_item(word, trans, "" if lang == "自动检测" else lang)
                 self._show_toast(t('已收藏到单词本'))
+                flash_icon(self._collect_output_btn,
+                           make_check_icon(get_theme(self._theme_style)['accent_color']))
                 try:
                     self._collect_output_btn.pulse()
                 except Exception:
@@ -1857,12 +1868,55 @@ class TranslatorWindow(QWidget):
             return
         self._update_available = True
         self._update_btn.show()
+        self._start_update_breathe()
         self._update_btn.setToolTip(t('新版本 {0} 可用，点击更新', new_version))
 
     def _on_no_update(self):
         """无新版本"""
         self._update_available = False
+        self._stop_update_breathe()
         self._update_btn.hide()
+
+    def _start_update_breathe(self):
+        """⬆️ 按钮 2s 周期 ±3% 慢呼吸（克制档），点击/隐藏即停。"""
+        if getattr(self, '_upd_drv', None) is not None:
+            return
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        btn = self._update_btn
+
+        def down():
+            self._upd_drv = animate_float(btn, 1.0, 0.97, 1000,
+                                          lambda v: setattr(btn, 'pressScale', v),
+                                          on_finished=up)
+
+        def up():
+            if not btn.isVisible():
+                self._upd_drv = None
+                btn.pressScale = 1.0
+                return
+            self._upd_drv = animate_float(btn, 0.97, 1.0, 1000,
+                                          lambda v: setattr(btn, 'pressScale', v),
+                                          on_finished=down)
+
+        self._upd_down = down
+        down()
+
+    def _stop_update_breathe(self):
+        drv = getattr(self, '_upd_drv', None)
+        if drv is not None:
+            try:
+                from .anim_clock import stop_driver
+            except ImportError:
+                from src.ui.anim_clock import stop_driver
+            stop_driver(drv)
+            self._upd_drv = None
+        try:
+            self._update_btn.pressScale = 1.0
+        except RuntimeError:
+            pass
 
     def _on_update_check_error(self):
         """更新检查失败"""
@@ -2148,6 +2202,13 @@ class TranslatorWindow(QWidget):
         )
 
     def _apply_theme(self):
+        try:
+            from .anim_clock import crossfade_repaint
+        except ImportError:
+            from src.ui.anim_clock import crossfade_repaint
+        crossfade_repaint(self, self._apply_theme_impl)
+
+    def _apply_theme_impl(self):
         """应用主题"""
         theme = get_theme(self._theme_style)
 
@@ -3065,10 +3126,23 @@ class TranslatorWindow(QWidget):
             cursor = self._output_text.textCursor()
             cursor.movePosition(cursor.MoveOperation.End)
             cursor.insertText(chunk)
+            # 副本插入不会移动控件可见光标：必须写回，否则流式光标停在
+            # 起点不动（实机报「光标一直在第一个没动」）。setTextCursor
+            # 只移动光标不滚动视口，跟随仍由下方滚动策略负责；
+            # 保险：用户上滚阅读时若被附带滚动拽动，恢复原滚动值。
+            _sv_before = scrollbar.value()
+            self._output_text.setTextCursor(cursor)
+            # setTextCursor 会确保光标可见＝滚到文末。增长期（滚动条透明）
+            # 不允许这种跟随：否则与"长高后钳回"打架致文字抖动，恢复原值；
+            # 到顶后（可见）贴底才跟随，用户上滚阅读时也不被拽回。
+            if (self._scrollbar_hidden or not was_at_bottom) \
+                    and scrollbar.value() != _sv_before:
+                scrollbar.setValue(_sv_before)
 
-            # 滚动策略：
-            # - 窗口自动增长期间（滚动条隐藏）：不改变滚动位置
-            # - 窗口达到最大高度后（滚动条可见）：自动滚动到底部跟随新内容
+            # 滚动策略：增长阶段（滚动条透明）不滚动——窗口长高即容纳新内容，
+            # 若此时贴底跟随，会与"长高后滚动值被钳回"互相打架，文字每 tick
+            # 上下跳几像素（实机报「文字抖动」）。跟随只在到顶后（滚动条可见、
+            # 窗口不再长高）进行；结束瞬间到顶的补滚由 _final_height_adjust 负责。
             if not self._scrollbar_hidden and was_at_bottom:
                 scrollbar.setValue(scrollbar.maximum())
 
@@ -3094,6 +3168,7 @@ class TranslatorWindow(QWidget):
         """实际执行翻译完成操作"""
         try:
             self._is_streaming = False
+            self._output_text.setCursorWidth(1)  # 恢复系统光标（流式期间隐藏）
             self._translate_btn.setEnabled(True)
             self._polishing_btn.setEnabled(True)
             self._summarize_btn.setEnabled(True)
@@ -3154,6 +3229,7 @@ class TranslatorWindow(QWidget):
         """实际执行翻译错误操作"""
         try:
             self._is_streaming = False
+            self._output_text.setCursorWidth(1)  # 恢复系统光标
             self._scrollbar_hidden = False
             # 停止逐字输出并清空缓冲区
             self._char_timer.stop()
@@ -3223,6 +3299,10 @@ class TranslatorWindow(QWidget):
         # 流式输出开始时隐藏滚动条（固定高度模式下不隐藏）
         if not self._fixed_height_mode:
             self._hide_output_scrollbar()
+
+        # 流式期间隐藏系统光标（用户要求去掉流式光标）：只读框的光标
+        # 无编辑用途，闪烁反而干扰阅读；结束后恢复供键盘选择。
+        self._output_text.setCursorWidth(0)
 
         # 流式期间保持三个按钮可点击：用户可随时点「翻译/润色/总结」中断当前任务
         # 并从头重启（上方已 cancel 旧 worker、断开信号、清空输出再起新任务），
@@ -3377,6 +3457,10 @@ class TranslatorWindow(QWidget):
         # 流式输出开始时隐藏滚动条（固定高度模式下不隐藏）
         if not self._fixed_height_mode:
             self._hide_output_scrollbar()
+
+        # 流式期间隐藏系统光标（用户要求去掉流式光标）：只读框的光标
+        # 无编辑用途，闪烁反而干扰阅读；结束后恢复供键盘选择。
+        self._output_text.setCursorWidth(0)
 
         # 流式期间保持三个按钮可点击：用户可随时点「翻译/润色/总结」中断当前任务
         # 并从头重启（上方已 cancel 旧 worker、断开信号、清空输出再起新任务），
@@ -3912,7 +3996,13 @@ class TranslatorWindow(QWidget):
             pass  # 窗口销毁过程中触发，忽略
 
     def _on_edit_scrolled(self, _value):
-        """resize 后短时间内的滚动：每步强制全量重绘，防止残影随滚动保留"""
+        """resize 后短时间内的滚动：每步强制全量重绘，防止残影随滚动保留。
+
+        流式自动跟随期间跳过：逐字插入与高度调整本身已重绘视口，再每步
+        强制全量重绘会在窗口增长时叠加成文字闪烁（实机报「增大窗口时一直闪」）。
+        """
+        if getattr(self, '_is_streaming', False):
+            return
         if time.monotonic() - self._edit_resize_time < 0.5:
             self._force_edit_viewport_repaint()
 
@@ -3948,6 +4038,9 @@ class TranslatorWindow(QWidget):
             self._fade_scrollbar(edit_name, sb, theme,
                                  1.0 if show else 0.0,
                                  1.0 if prev_shown else 0.0)
+        # 流式呼吸光标（清单 14）已按用户要求移除：它只在 rangeChanged 时
+        # 重新定位，增长阶段 range 恒 0 → 竖条钉在起点不动；且每帧 setStyleSheet
+        # 呼吸是视口子控件的重绘源。流式期间改用 cursorWidth=0 隐藏系统光标。
 
     # 滚动条淡入淡出时长（宽度占位恒定，只变透明度 → 不引发文本重排）
     _SB_FADE_MS = 140
@@ -4197,19 +4290,11 @@ class TranslatorWindow(QWidget):
             }}
         """
         
-        # 根据默认功能应用样式
-        if self._default_function == 'translate':
-            self._translate_btn.setStyleSheet(selected_style)
-            self._polishing_btn.setStyleSheet(normal_style)
-            self._summarize_btn.setStyleSheet(normal_style)
-        elif self._default_function == 'polishing':
-            self._translate_btn.setStyleSheet(normal_style)
-            self._polishing_btn.setStyleSheet(selected_style)
-            self._summarize_btn.setStyleSheet(normal_style)
-        elif self._default_function == 'summarize':
-            self._translate_btn.setStyleSheet(normal_style)
-            self._polishing_btn.setStyleSheet(normal_style)
-            self._summarize_btn.setStyleSheet(selected_style)
+        # 根据默认功能应用样式（120ms 颜色交叉淡入，不再瞬切）
+        for _btn, _name in ((self._translate_btn, 'translate'),
+                            (self._polishing_btn, 'polishing'),
+                            (self._summarize_btn, 'summarize')):
+            self._crossfade_function_btn(_btn, self._default_function == _name, theme)
 
         # 单词收藏按钮仅「翻译」模式显示；截图/朗读按钮始终可见
         is_translate = self._default_function == 'translate'
@@ -4218,6 +4303,67 @@ class TranslatorWindow(QWidget):
         # 按钮数量随收藏按钮显隐变化，宽度自适应（3 个 96，2 个 66）
         self._input_collect_frame.setFixedSize(96 if is_translate else 66, 34)
         self._update_input_layout()
+
+    _FN_FADE_MS = 120
+
+    def _fn_style(self, bg, fg, bd):
+        return f"""
+            QPushButton {{
+                background-color: {bg.name()};
+                color: {fg.name()};
+                border: 1px solid {bd.name()};
+                border-radius: {_T.R_SMALL}px;
+                padding: 0 8px;
+                font-size: {_T.TYPE_BODY}px;
+            }}
+            QPushButton:hover {{ background-color: {bg.darker(106).name()}; }}
+            QPushButton:pressed {{ background-color: {bg.darker(112).name()}; }}
+            QPushButton:focus {{ border: 1px solid {bd.name()}; outline: none; }}
+            QPushButton:disabled {{ background-color: {bg.name()}; color: {fg.name()}; }}
+        """
+
+    def _crossfade_function_btn(self, btn, selected, theme):
+        """选中/未选中底色+文字色+描边色 120ms 插值过渡（中断续接）。"""
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        target = (QColor(theme['accent_color'] if selected else theme['button_bg']),
+                  QColor('#ffffff' if selected else theme['text_primary']),
+                  QColor(theme['accent_color'] if selected else theme['border_color']))
+        cur = getattr(btn, '_fn_colors', None)
+        if cur is None:
+            btn._fn_colors = target
+            btn.setStyleSheet(self._fn_style(*target))
+            self._erase_fn_edge(btn)
+            return
+        old = getattr(btn, '_fn_drv', None)
+        if old is not None:
+            stop_driver(old)
+        start = cur
+
+        def apply(p):
+            cols = tuple(QColor(int(a.red() + (b.red() - a.red()) * p),
+                                int(a.green() + (b.green() - a.green()) * p),
+                                int(a.blue() + (b.blue() - a.blue()) * p))
+                         for a, b in zip(start, target))
+            btn._fn_colors = cols
+            btn.setStyleSheet(self._fn_style(*cols))
+            self._erase_fn_edge(btn)
+
+        btn._fn_drv = animate_float(btn, 0.0, 1.0, self._FN_FADE_MS, apply,
+                                    on_finished=lambda: self._erase_fn_edge(btn))
+
+    def _erase_fn_edge(self, btn):
+        """分数 DPI（125%）边缘列残影防护：改色只重绘逻辑矩形时，边缘
+        小数物理列会留旧色（与 11-23 焦点蓝线残影同源）。沿用焦点钩子
+        先例：父容器外扩 2px 异步 update；区域极小，每帧一次不影响帧率。"""
+        try:
+            pw = btn.parentWidget()
+            if pw is not None:
+                pw.update(btn.geometry().adjusted(-2, -2, 2, 2))
+        except RuntimeError:
+            pass
 
     def _execute_default_function(self):
         """执行当前选中的默认功能"""
@@ -4530,6 +4676,10 @@ class TranslatorWindow(QWidget):
         if not self._fixed_height_mode:
             self._hide_output_scrollbar()
 
+        # 流式期间隐藏系统光标（用户要求去掉流式光标）：只读框的光标
+        # 无编辑用途，闪烁反而干扰阅读；结束后恢复供键盘选择。
+        self._output_text.setCursorWidth(0)
+
         # 启用按钮
         self._translate_btn.setEnabled(True)
         self._polishing_btn.setEnabled(True)
@@ -4563,9 +4713,18 @@ class TranslatorWindow(QWidget):
 
             cursor = self._output_text.textCursor()
             cursor.movePosition(cursor.MoveOperation.End)
+            _sb = self._output_text.verticalScrollBar()
+            _sv = _sb.value()
+            _at_bottom = _sv >= _sb.maximum() - 10
             cursor.insertText(remaining)
+            # 副本插入不移动可见光标：写回文末，与 _flush_char 同口径；
+            # 用户上滚阅读时不被 setTextCursor 的附带滚动拽回底部
+            self._output_text.setTextCursor(cursor)
+            if not _at_bottom and _sb.value() != _sv:
+                _sb.setValue(_sv)
 
         self._is_streaming = False
+        self._output_text.setCursorWidth(1)  # 恢复系统光标（流式期间隐藏）
         self._output_paired_source_text = self._pending_operation_source_text.strip()
         self._schedule_collect_refresh()
         # 清理定时器
@@ -4582,6 +4741,12 @@ class TranslatorWindow(QWidget):
     def _final_height_adjust(self):
         """流式翻译结束后的最终高度调整"""
         try:
+            # 结束前是否贴底：增长阶段 maximum==0 恒为贴底；到上限后看滚动值。
+            # 结束后若内容溢出（刚到上限/位置受限），必须滚回底部，否则滚动条
+            # 停在旧位置、最后几行永久不可见（+50ms 的 _do_height_adjust 会因
+            # _is_streaming=False 被跳过，补滚只能在这里做）。
+            _bar0 = self._output_text.verticalScrollBar()
+            was_at_bottom = _bar0.value() >= _bar0.maximum() - 10
             # 在解锁前保存当前原文框高度，防止 _show_output_scrollbar 改变
             # stretch factor 后 Qt 布局系统重新分配导致原文框收缩
             current_sizes = self._splitter.sizes()
@@ -4605,14 +4770,22 @@ class TranslatorWindow(QWidget):
                 self._splitter.setSizes([saved_input_height, output_height])
 
             # 如果用户在流式期间手动调整过窗口大小，不再自动调整高度
-            # 避免翻译完成后窗口"跳动"
+            # 避免翻译完成后窗口"跳动"；但贴底跟随仍要补（内容可能溢出）
             if self._user_resized_during_streaming:
+                if was_at_bottom:
+                    _b = self._output_text.verticalScrollBar()
+                    _b.setValue(_b.maximum())
                 return
 
             # 计算最终所需高度
             target_height = self._calculate_required_height()
             # 立即调整高度（不使用动画）
             self._smooth_adjust_height(target_height, immediate=True)
+            # 补滚到底：窗口到上限/位置受限时内容溢出，滚动条若停旧位置
+            # 最后几行永久不可见。增长阶段贴底（maximum==0）这里同样成立。
+            if was_at_bottom:
+                _b = self._output_text.verticalScrollBar()
+                _b.setValue(_b.maximum())
         except RuntimeError:
             pass
         except Exception:
@@ -4653,8 +4826,6 @@ class TranslatorWindow(QWidget):
             # 最大允许高度（屏幕高度的70%）
             max_height = int(screen_h * 0.7)
 
-            from PyQt6.QtGui import QFontMetrics, QTextDocument
-
             # 动态计算 splitter 以外的开销（标题栏、控制栏、边距、边框等）
             splitter_h = self._splitter.height()
             if splitter_h > 0 and self.height() > splitter_h:
@@ -4662,24 +4833,12 @@ class TranslatorWindow(QWidget):
             else:
                 overhead = 98  # fallback
 
-            # 优先使用 viewport 宽度（最准确，反映实际排版宽度）
-            viewport_width = self._output_text.viewport().width()
-            if viewport_width > 50:
-                output_width = viewport_width
-            else:
-                output_width = self.width() - 2 - 24 - 2 - 16
-                output_width = max(200, output_width)
-
-            # 计算输出文本高度
-            output_font = self._output_text.font()
-            output_text = self._output_text.toPlainText()
-
-            if output_text:
-                doc = QTextDocument()
-                doc.setDefaultFont(output_font)
-                doc.setTextWidth(output_width)
-                doc.setPlainText(output_text)
-                text_content_height = int(doc.size().height())
+            # 计算输出文本高度：直接量活 document。合成 QTextDocument 会漏
+            # 块行距（font.line_height）且字体单位失配（QSS px vs setFont pt），
+            # 测算偏矮 1~2 行 → 增长阶段末几行被裁、滚动条透明不跟随（实机回归）。
+            # 活 document 的排版宽度即视口宽度，无需重建。
+            if self._output_text.toPlainText():
+                text_content_height = int(self._output_text.document().size().height())
             else:
                 text_content_height = 0
 
@@ -4869,13 +5028,19 @@ class TranslatorWindow(QWidget):
             target_output_height = max(0, target_output_height)
 
             if immediate or not self.isVisible():
-                # 先设置 splitter 尺寸，再 resize，避免 resize 时 Qt 按比例重新分配导致原文框缩小
-                self._splitter.setSizes([current_input_height, target_output_height])
-                self.resize(self.width(), target_height)
-                # resize 后再次确保 splitter 尺寸正确（防止 Qt 自动调整）
-                self._splitter.setSizes([current_input_height, target_output_height])
+                # 单几何 pass：仅在值真正变化时 setSizes/resize/move，避免
+                # 每 tick 多次布局+重绘叠加成文字闪烁（窗口增长期实机报闪）。
+                sizes = [current_input_height, target_output_height]
+                if self._splitter.sizes() != sizes:
+                    # 先设置 splitter 尺寸，再 resize，避免 resize 时 Qt 按比例重新分配导致原文框缩小
+                    self._splitter.setSizes(sizes)
+                if self.height() != target_height:
+                    self.resize(self.width(), target_height)
+                    # resize 后若 Qt 自动调整了 splitter，再纠正一次
+                    if self._splitter.sizes() != sizes:
+                        self._splitter.setSizes(sizes)
                 # 如果需要向上扩展，移动窗口位置
-                if need_expand_upward:
+                if need_expand_upward and self.y() != new_window_y:
                     self.move(self.x(), new_window_y)
                 # 确保窗口在屏幕范围内
                 self._ensure_within_screen()
@@ -4977,7 +5142,9 @@ class TranslatorWindow(QWidget):
                 self._height_adjust_timer.setSingleShot(True)
                 self._height_adjust_timer.timeout.connect(self._do_height_adjust)
 
-            self._height_adjust_timer.start(50)
+            # 增长期不滚动跟随，靠窗口长高容纳；缩短调度间隔把"末几行短暂
+            # 溢出"压到一帧级（≈16ms），避免可感知的裁切又不引入滚动抖动。
+            self._height_adjust_timer.start(16)
 
         except RuntimeError:
             pass
@@ -5033,6 +5200,7 @@ class TranslatorWindow(QWidget):
         try:
             self._last_adjusted_height = 0
             self._is_streaming = False
+            self._output_text.setCursorWidth(1)  # 恢复系统光标
             self._scrollbar_hidden = False
             self._user_resized_during_streaming = False
             self._user_manually_resized = False  # 重置手动调整标志

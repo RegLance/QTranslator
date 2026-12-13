@@ -34,11 +34,15 @@ a = Analysis(
         ("D:/QTranslator/native", "native"),
         # 添加 assets 目录 - 包含应用图标
         ("D:/QTranslator/assets", "assets"),
+        # UI 内置资产 - 服务商品牌标识（src/ui/assets/providers）
+        ("D:/QTranslator/src/ui/assets", "src/ui/assets"),
     ] + _mcp_datas,
     hiddenimports=[
         "PyQt6.QtCore",
         "PyQt6.QtGui",
         "PyQt6.QtWidgets",
+        "PyQt6.QtSvg",
+        "src.ui.provider_icons",
         "pynput.keyboard._win32",
         "pyperclip",
         "openai",
@@ -134,7 +138,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,  # 不显示控制台窗口

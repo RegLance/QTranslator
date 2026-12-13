@@ -473,6 +473,13 @@ class WordPopup(QFrame):
     # ------------------------------------------------------------------
 
     def _apply_theme(self):
+        try:
+            from .anim_clock import crossfade_repaint
+        except ImportError:
+            from src.ui.anim_clock import crossfade_repaint
+        crossfade_repaint(self, self._apply_theme_impl)
+
+    def _apply_theme_impl(self):
         """应用主题样式。"""
         t = self._theme
 

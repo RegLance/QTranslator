@@ -24,6 +24,10 @@ from PyQt6.QtWidgets import (
     QAbstractSpinBox, QMessageBox,
 )
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap, QPen, QBrush, QPolygonF
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
 
 try:
     from ..config import get_config
@@ -275,7 +279,7 @@ class ReminderWindow(QWidget):
         title_layout.addWidget(title)
         title_layout.addStretch()
 
-        self._close_btn = QPushButton("×")
+        self._close_btn = AnimatedButton("×")
         self._close_btn.setFixedSize(22, 22)
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.setStyleSheet(f"""
@@ -316,7 +320,7 @@ class ReminderWindow(QWidget):
         # 添加按钮
         add_row = QHBoxLayout()
         add_row.addStretch()
-        self._add_btn = QPushButton(t('＋ 添加提醒'))
+        self._add_btn = AnimatedButton(t('＋ 添加提醒'))
         self._add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._add_btn.setStyleSheet(f"""
             QPushButton {{
@@ -391,13 +395,13 @@ class ReminderWindow(QWidget):
         # 保存 / 取消
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        self._cancel_btn = QPushButton(t('取消'))
+        self._cancel_btn = AnimatedButton(t('取消'))
         self._cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._cancel_btn.setStyleSheet(self._secondary_btn_style(theme))
         self._cancel_btn.clicked.connect(self._reset_editor)
         btn_row.addWidget(self._cancel_btn)
 
-        self._save_btn = QPushButton(t('添加提醒'))
+        self._save_btn = AnimatedButton(t('添加提醒'))
         self._save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._save_btn.setStyleSheet(self._primary_btn_style(theme))
         self._save_btn.clicked.connect(self._on_save)
@@ -528,13 +532,13 @@ class ReminderWindow(QWidget):
         summary.setStyleSheet(f"QLabel {{ color: {theme['text_primary']}; font-size: {_T.TYPE_BODY}px; }}")
         h.addWidget(summary, 1)
 
-        edit_btn = QPushButton(t('编辑'))
+        edit_btn = AnimatedButton(t('编辑'))
         edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         edit_btn.setStyleSheet(self._secondary_btn_style(theme))
         edit_btn.clicked.connect(lambda _, id_=iid: self._start_edit(id_))
         h.addWidget(edit_btn)
 
-        del_btn = QPushButton(t('删除'))
+        del_btn = AnimatedButton(t('删除'))
         del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         del_btn.setStyleSheet(self._danger_btn_style(theme))
         del_btn.clicked.connect(lambda _, id_=iid: self._delete_item(id_))
@@ -602,7 +606,12 @@ class ReminderWindow(QWidget):
             return
         item['enabled'] = bool(checked)
         theme = get_theme(self._theme_style)
-        check_widget.setIcon(self._check_icon(theme, bool(checked)))
+        try:
+            from .icon_flash import crossfade_icon
+        except ImportError:
+            from src.ui.icon_flash import crossfade_icon
+        crossfade_icon(check_widget, check_widget.icon(),
+                       self._check_icon(theme, bool(checked)))
         self._persist()
 
     def _on_add(self):
@@ -766,6 +775,13 @@ class ReminderWindow(QWidget):
     # 主题 / 显示
     # ------------------------------------------------------------------
     def _rebuild_content(self):
+        try:
+            from .anim_clock import crossfade_repaint
+        except ImportError:
+            from src.ui.anim_clock import crossfade_repaint
+        crossfade_repaint(self, self._rebuild_content_impl)
+
+    def _rebuild_content_impl(self):
         if self._content_frame is not None:
             self._outer.removeWidget(self._content_frame)
             self._content_frame.deleteLater()

@@ -17,6 +17,10 @@ from PyQt6.QtWidgets import (
     QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QPushButton,
     QGraphicsDropShadowEffect, QApplication,
 )
+try:
+    from .animated_button import AnimatedButton
+except ImportError:
+    from src.ui.animated_button import AnimatedButton
 
 
 class FadeableToastBase(QWidget):
@@ -281,6 +285,7 @@ class UndoToastWidget(FadeableToastBase):
 
     def __init__(self, message: str, undo_callback, auto_close_ms: int = 6000):
         super().__init__(auto_close_ms=auto_close_ms)
+        self._auto_close_ms = auto_close_ms
         self._undo_callback = undo_callback
         self._setup_ui(message)
         self._position_at_bottom_center(margin_bottom=60)
@@ -324,7 +329,7 @@ class UndoToastWidget(FadeableToastBase):
         """)
         layout.addWidget(msg_label)
 
-        self._undo_btn = QPushButton(t('撤销'))
+        self._undo_btn = AnimatedButton(t('撤销'))
         self._undo_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._undo_btn.setStyleSheet(f"""
             QPushButton {{
@@ -345,7 +350,38 @@ class UndoToastWidget(FadeableToastBase):
 
         _T.apply_shadow(self, _T.get_theme(), 'low')
 
+        # 剩余时间可视化：底部 2px 进度条线性收缩（清单 11）
+        self._prog = QFrame(self._container)
+        self._prog.setFixedHeight(2)
+        self._prog.setStyleSheet(
+            f"background-color: {theme['accent_color']}; border: none;")
+        self._prog.move(1, self._container.height() - 3)
+        full_w = max(1, self._container.width() - 2)
+        self._prog.setFixedWidth(full_w)
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        self._prog_drv = animate_float(
+            self, 1.0, 0.0, getattr(self, '_auto_close_ms', 6000),
+            lambda p: self._prog.setFixedWidth(max(1, int(full_w * p))))
+
+    def _stop_prog(self):
+        drv = getattr(self, '_prog_drv', None)
+        if drv is not None:
+            try:
+                from .anim_clock import stop_driver
+            except ImportError:
+                from src.ui.anim_clock import stop_driver
+            stop_driver(drv)
+            self._prog_drv = None
+
+    def _fade_out(self):
+        self._stop_prog()
+        super()._fade_out()
+
     def _on_undo(self):
+        self._stop_prog()
         cb = self._undo_callback
         self._undo_callback = None  # 只允许撤销一次
         try:

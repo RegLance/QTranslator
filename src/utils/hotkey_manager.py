@@ -22,28 +22,49 @@ except ImportError:
 
 
 # Qt 格式 -> pynput 格式的修饰键/特殊键映射
+# 注意 Qt 的 QKeySequence.toString() 用便携缩写（Ins/Del/PgUp/PgDown/Print…），
+# 而 pynput 只认 <insert>/<delete>/<page_up>/<page_down>/<print_screen> 等全名，
+# 两套名字都要登记，否则缩写会走兜底被包成 <ins> 这类非法键导致注册失败。
 _KEY_MAP = {
     'ctrl': '<ctrl>',
+    'control': '<ctrl>',
     'shift': '<shift>',
     'alt': '<alt>',
+    'altgr': '<alt_gr>',
+    'mode_switch': '<alt_gr>',
     'meta': '<cmd>',
+    'win': '<cmd>',
+    'super': '<cmd>',
     'space': '<space>',
     'tab': '<tab>',
+    'backtab': '<shift>+<tab>',
     'enter': '<enter>',
     'return': '<enter>',
     'backspace': '<backspace>',
     'delete': '<delete>',
+    'del': '<delete>',
     'escape': '<esc>',
     'esc': '<esc>',
     'home': '<home>',
     'end': '<end>',
     'insert': '<insert>',
+    'ins': '<insert>',
     'pageup': '<page_up>',
+    'pgup': '<page_up>',
     'pagedown': '<page_down>',
+    'pgdown': '<page_down>',
     'up': '<up>',
     'down': '<down>',
     'left': '<left>',
     'right': '<right>',
+    'capslock': '<caps_lock>',
+    'numlock': '<num_lock>',
+    'scrolllock': '<scroll_lock>',
+    'print': '<print_screen>',
+    'printscreen': '<print_screen>',
+    'sysreq': '<print_screen>',
+    'pause': '<pause>',
+    'menu': '<menu>',
 }
 
 # 反引号键（Esc 下方、Tab 上方；中文键盘常标为 · 或 `）
@@ -62,12 +83,22 @@ def _convert_hotkey_format(hotkey: str) -> Optional[str]:
         转换后的 pynput 格式字符串，转换失败返回 None
     """
     try:
-        parts = hotkey.split('+')
+        # 「+」键本身：Qt 写作 "Ctrl++" / "+"，直接 split('+') 会把它拆没，
+        # 这里显式把末尾的加号还原成按键本体。
+        if hotkey == '+':
+            parts = ['+']
+        elif hotkey.endswith('++'):
+            parts = hotkey[:-2].split('+') + ['+']
+        else:
+            parts = hotkey.split('+')
         converted = []
         for part in parts:
             part_stripped = part.strip()
             part_lower = part_stripped.lower()
 
+            if not part_stripped:
+                log_error(f"热键格式转换失败: '{hotkey}' -> 空按键段")
+                return None
             if part_lower in _KEY_MAP:
                 converted.append(_KEY_MAP[part_lower])
             elif part_lower in _GRAVE_KEY_ALIASES or part_stripped in _GRAVE_KEY_ALIASES:

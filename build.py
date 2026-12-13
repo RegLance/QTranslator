@@ -15,7 +15,12 @@ NATIVE_DIR = PROJECT_ROOT / "native"
 NODE_RUNTIME_DIR = NATIVE_DIR / "node" / "win-x64"
 
 # 输出版本信息
-VERSION = "2.1.0"
+# 版本单一来源：src/config.py 的 APP_VERSION（更新检查/帮助/翻译窗标签共用）
+sys.path.insert(0, str(Path(__file__).parent))
+try:
+    from src.config import APP_VERSION as VERSION
+except Exception:
+    VERSION = "2.1.0"
 APP_NAME = "QTranslator"
 
 def create_spec_file():

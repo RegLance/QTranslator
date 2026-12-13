@@ -173,8 +173,6 @@ class StyledSpinBox(QSpinBox):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._arrow_color = QColor('#999999')
-        self._hover_color = QColor('#cccccc')
-        self._pressed_color = QColor('#ffffff')
         self._up_hover = False
         self._down_hover = False
         self._up_pressed = False
@@ -183,6 +181,17 @@ class StyledSpinBox(QSpinBox):
     def set_arrow_color(self, color: str):
         """设置箭头颜色"""
         self._arrow_color = QColor(color)
+
+    def _state_colors(self):
+        """箭头三态颜色：base 由主题注入；hover/pressed 从当前主题派生，
+        保证浅色主题下按下态仍清晰（旧硬编码 #ccc/#fff 在亮色下不可见）。"""
+        try:
+            from .utils.theme import get_theme
+        except ImportError:
+            from src.utils.theme import get_theme
+        th = get_theme()
+        return (self._arrow_color, QColor(th['text_primary']),
+                QColor(th['accent_color']))
 
     def _get_button_rects(self):
         """计算上下按钮的矩形区域（对称布局）"""
@@ -206,11 +215,12 @@ class StyledSpinBox(QSpinBox):
         up_rect, down_rect = self._get_button_rects()
 
         # 绘制上箭头
-        up_color = self._pressed_color if self._up_pressed else (self._hover_color if self._up_hover else self._arrow_color)
+        _base, _hover, _pressed = self._state_colors()
+        up_color = _pressed if self._up_pressed else (_hover if self._up_hover else _base)
         self._draw_arrow(painter, up_rect, 'up', up_color)
 
         # 绘制下箭头
-        down_color = self._pressed_color if self._down_pressed else (self._hover_color if self._down_hover else self._arrow_color)
+        down_color = _pressed if self._down_pressed else (_hover if self._down_hover else _base)
         self._draw_arrow(painter, down_rect, 'down', down_color)
 
     def _draw_arrow(self, painter: QPainter, rect: QRect, direction: str, color: QColor):

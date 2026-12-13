@@ -42,6 +42,7 @@ It never breaks your flow: you keep working, and it shows up the moment you need
 |---|---|
 | Images go through traditional OCR first — two disconnected steps | **A multimodal LLM reads the image directly**, then translate / polish / summarize |
 | Looking up a word means switching to a dictionary site or app | **Double-click any English word anywhere on screen** — card with phonetics, definitions, mnemonic |
+| Phonetics are "improvised" by the LLM — occasional wrong sounds or drifting stress | **Offline lookup in a bundled open phonetic dictionary** (ipa-dict, ~126k US / ~65k UK entries) — dual UK/US IPA, dictionary-grade accuracy |
 | A word list that grows into a pile you never open | Starred words are **woven into custom passages** — review by reading, with TTS |
 | Polish returns a result; you guess what changed | **Word/phrase-level diff highlighting** — soft red removals, soft green additions |
 
@@ -57,10 +58,21 @@ The recognition engine is not traditional OCR but a **multimodal LLM** (OpenAI-c
 
 Enable "Word lookup (system-wide)" and **double-click any English word anywhere on your desktop** — browser, PDF, Word, code comments — and a card appears instantly:
 
-- **Phonetics, definitions, word forms, mnemonic** — all in one card
+- **Phonetics (local dictionary lookup), definitions, word forms, mnemonic** — all in one card
 - ⭐ Save to your vocabulary with one click; 🔊 hear the pronunciation
 - Click outside to close; double-click a new word mid-lookup to switch cards — flipping through words like pages
 - Works in-app too (input/output boxes), with separate toggles
+
+### 🔤 Accurate Phonetics — looked up, not guessed by the AI
+
+Many tools let the LLM "improvise" phonetics while translating — occasional wrong sounds, drifting stress, mixed UK/US symbols. QTranslator's English phonetics **never pass through the model**:
+
+- **Exact match against a bundled open dictionary**: [ipa-dict](https://github.com/open-dict-data/ipa-dict) (MIT license), offline, with **125,927** US and **65,119** UK entries. What you see is exactly what the dictionary records — **no model hallucination can alter a sound**.
+- **Dual UK / US IPA** shown side by side (merged into one when identical), normalized to the Google / Oxford dictionary display style — familiar, trustworthy, ready to read aloud.
+- **Zero network, zero tokens**: matching happens locally in milliseconds, consumes no API quota, and works offline.
+- **Two surfaces covered**: word cards and the phonetics of single-word translation results both use this local lookup.
+- **Honest fallback**: for rare words absent from the dictionary, translation results keep the model-generated phonetics; word cards prefer silence over error — no phonetic line is shown when the word isn't in the dictionary.
+- On by default; set `phonetic.enabled: false` in `config.yaml` to fall back to model-generated phonetics.
 
 ### ⭐ Vocabulary + Word Passages — a word list that comes alive
 
@@ -130,6 +142,7 @@ With the image in the input box, click **Translate / Polish / Summarize** (or pr
 - **In-app**: Settings → Translator Window → enable "Word lookup (in-app)", then double-click a single English word in the input/output box
 - **System-wide**: enable "Word lookup (system-wide)", then double-click a word anywhere on the desktop (browser, documents, etc.)
 - The card shows phonetics, definitions, word forms and a mnemonic; ⭐ saves it, 🔊 reads it aloud
+- Phonetics are **dual UK / US IPA** (matched from the local ipa-dict dictionary, merged when identical); words absent from the dictionary show no phonetic line rather than a model guess
 - Click outside to close; double-clicking a new word during a lookup switches the card directly
 
 ### AI Chat
@@ -215,6 +228,9 @@ language_detection:
   engine: "baidu"   # baidu | google | bing | local
   timeout: 3
 
+phonetic:
+  enabled: true    # local ipa-dict phonetics replace model-generated ones (dual UK/US)
+
 theme:
   popup_style: "dark"
   custom_accent: "#007AFF"
@@ -256,6 +272,7 @@ startup:
 | Global hotkeys | pynput low-level keyboard hook (exact-combo matching, no false triggers) |
 | TTS | pyttsx3 / `edge-tts` |
 | Language ID | Remote APIs + `langdetect` fallback |
+| Phonetics | Offline lookup in bundled **ipa-dict** (MIT); dual UK/US IPA normalized to Google/Oxford style |
 
 ## 📁 Project Layout
 
@@ -268,6 +285,7 @@ QTranslator/
 │   ├── config.py
 │   ├── core/
 │   │   ├── translator.py       # Translate / vision / polish / summarize
+│   │   ├── phonetic.py         # Local phonetic dictionary lookup (ipa-dict)
 │   │   ├── writing.py
 │   │   ├── text_capture.py
 │   │   ├── selection_detector.py
@@ -291,6 +309,7 @@ QTranslator/
 │   └── selection-service.js    # selection-hook service
 ├── scripts/
 └── assets/
+    └── phonetic/               # ipa-dict UK / US phonetic dictionaries
 ```
 
 ## 🛠️ Development

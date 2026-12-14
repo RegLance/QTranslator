@@ -554,8 +554,10 @@ class TranslatorWindow(QWidget):
         # 逐字输出相关
         self._char_queue = []  # 待输出的字符缓冲区
         self._char_timer = QTimer()  # 逐字输出定时器
-        self._char_timer.setInterval(10)  # 每个字符间隔 10ms（快速打字效果）
+        self._char_timer.setInterval(4)  # 250Hz 帧节拍逐字发射（丝滑档）
         self._char_timer.timeout.connect(self._flush_char)
+        self._char_acc = 0.0  # 分数累加器：每帧发射 floor(acc) 字，颗粒 1~2 字
+        self._char_rate = 300.0  # 字/秒，与旧 10ms×3 字同速，仅颗粒更细
         self._pending_finish_callback = None  # 缓冲区清空后的完成回调
 
         self._collect_refresh_timer = QTimer(self)
@@ -3085,6 +3087,7 @@ class TranslatorWindow(QWidget):
 
             # 启动逐字输出定时器（如果尚未启动）
             if not self._char_timer.isActive():
+                self._char_acc = 0.0
                 self._char_timer.start()
         except RuntimeError:
             # 窗口已被销毁，忽略
@@ -3103,8 +3106,17 @@ class TranslatorWindow(QWidget):
                     callback()
                 return
 
-            # 每次输出 3 个字符，提高速度感（10ms * 3 = 每秒约300字）
-            batch_size = 3
+            # 丝滑档：定时器运行期按 250Hz 帧节拍 + 分数累加器发射，每帧 1~2 字
+            # （速率≈300字/秒不变），替代旧 10ms×3 字的粗颗粒跳字；
+            # 手动/探针调用（定时器未运行）保持旧批量语义一次最多 3 字。
+            if self._char_timer.isActive():
+                self._char_acc += self._char_rate * (self._char_timer.interval() / 1000.0)
+                batch_size = int(self._char_acc)
+                self._char_acc -= batch_size
+                if batch_size <= 0:
+                    return
+            else:
+                batch_size = 3
             chars_to_insert = []
             for _ in range(batch_size):
                 if self._char_queue:
@@ -4699,6 +4711,7 @@ class TranslatorWindow(QWidget):
 
         # 启动逐字输出定时器（如果尚未启动）
         if not self._char_timer.isActive():
+            self._char_acc = 0.0
             self._char_timer.start()
 
     def finish_streaming(self):
@@ -4724,6 +4737,7 @@ class TranslatorWindow(QWidget):
                 _sb.setValue(_sv)
 
         self._is_streaming = False
+        self._char_acc = 0.0
         self._output_text.setCursorWidth(1)  # 恢复系统光标（流式期间隐藏）
         self._output_paired_source_text = self._pending_operation_source_text.strip()
         self._schedule_collect_refresh()
@@ -5142,9 +5156,9 @@ class TranslatorWindow(QWidget):
                 self._height_adjust_timer.setSingleShot(True)
                 self._height_adjust_timer.timeout.connect(self._do_height_adjust)
 
-            # 增长期不滚动跟随，靠窗口长高容纳；缩短调度间隔把"末几行短暂
-            # 溢出"压到一帧级（≈16ms），避免可感知的裁切又不引入滚动抖动。
-            self._height_adjust_timer.start(16)
+            # 增长期不滚动跟随，靠窗口长高容纳；调度间隔与逐字帧节拍(4ms)
+            # 对齐到 8ms，让"文字增长"与"窗口长高"同 cadence，减少相位错动。
+            self._height_adjust_timer.start(8)
 
         except RuntimeError:
             pass

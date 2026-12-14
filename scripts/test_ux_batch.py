@@ -997,6 +997,43 @@ w._output_text.clear()
 w._reset_window_height()
 pump(50)
 
+# N11 丝滑档：250Hz 帧节拍 + 分数累加器（每帧<=2字、速率~300字/秒），手动路径仍3字
+check("N11a char tick 4ms (250Hz)", w._char_timer.interval() == 4,
+      str(w._char_timer.interval()))
+w._fixed_height_mode = True
+w._is_streaming = True
+w._scrollbar_hidden = True
+w._char_queue.clear()
+w._output_text.clear()
+w._char_acc = 0.0
+w._char_timer.start()
+_deltas = []
+_prev = 0
+for _i in range(250):
+    w._char_queue.extend('丝' * 4)
+    w._flush_char()
+    _cur = len(w._output_text.toPlainText())
+    _deltas.append(_cur - _prev)
+    _prev = _cur
+w._char_timer.stop()
+check("N11b per-frame granularity <=2", max(_deltas) <= 2, f'max={max(_deltas)}')
+check("N11c rate ~300 chars/s", abs(_prev - 300) <= 6, f'total={_prev}')
+w._char_queue.clear()
+w._char_queue.extend('手' * 3)
+w._flush_char()
+check("N11d manual path drains 3", len(w._output_text.toPlainText()) == _prev + 3,
+      str(len(w._output_text.toPlainText())))
+_tw_src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                            'src', 'ui', 'translator_window.py'), encoding='utf-8').read()
+check("N11e height cadence 8ms", '_height_adjust_timer.start(8)' in _tw_src)
+w._is_streaming = False
+w._scrollbar_hidden = False
+w._fixed_height_mode = False
+w._char_queue.clear()
+w._output_text.clear()
+w._reset_window_height()
+pump(50)
+
 failed = [n for n, ok in RESULTS if not ok]
 print("\n==== %d/%d PASS ====" % (len(RESULTS) - len(failed), len(RESULTS)))
 if failed:

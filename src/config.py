@@ -288,7 +288,7 @@ class Config:
             },
             'font': {
                 'size': 15,  # 字体大小
-                'line_height': 1.4,  # 原文/译文框行距倍数（1.0=默认密排，1.4=舒适档）
+                'line_height': 1.0,  # 原文/译文框行距倍数（1.0=默认密排，与旧版一致）
             },
             'hotkey': {
                 'translator_window': 'Ctrl+O',  # 唤醒翻译窗口的快捷键

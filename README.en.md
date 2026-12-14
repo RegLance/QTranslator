@@ -69,7 +69,7 @@ Many tools let the LLM "improvise" phonetics while translating — occasional wr
 
 - **Exact match against a bundled open dictionary**: [ipa-dict](https://github.com/open-dict-data/ipa-dict) (MIT license), offline, with **125,927** US and **65,119** UK entries. What you see is exactly what the dictionary records — **no model hallucination can alter a sound**.
 - **Dual UK / US IPA** shown side by side (merged into one when identical), normalized to the Google / Oxford dictionary display style — familiar, trustworthy, ready to read aloud.
-- **Zero network, zero tokens**: matching happens locally in milliseconds, consumes no API quota, and works offline.
+- **Accurate phonetics**: dictionary-grade pronunciation you can trust and read aloud.
 - **Two surfaces covered**: word cards and the phonetics of single-word translation results both use this local lookup.
 - **Honest fallback**: for rare words absent from the dictionary, translation results keep the model-generated phonetics; word cards prefer silence over error — no phonetic line is shown when the word isn't in the dictionary.
 - On by default; set `phonetic.enabled: false` in `config.yaml` to fall back to model-generated phonetics.

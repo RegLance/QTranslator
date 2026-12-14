@@ -182,7 +182,8 @@ win.move(300, 300)
 install_entrance(win)
 win.show()
 app.processEvents()
-check('Q12a 入场起始透明', win.windowOpacity() < 0.5, str(win.windowOpacity()))
+check('Q12a 次级窗瞬时显示(入场已还原)', win.windowOpacity() == 1.0
+      and not getattr(win, '_entrance_running', False), str(win.windowOpacity()))
 pump(300)
 check('Q12b 落定不透明+归位', win.windowOpacity() == 1.0 and win.y() == 300,
       '%s %s' % (win.windowOpacity(), win.y()))
@@ -201,7 +202,7 @@ install_entrance(pre)
 pre.show()
 pump(300)
 check('Q12f 离屏预渲染不播入场', pre.windowOpacity() == 1.0
-      and pre.x() == -9999 and pre.y() == -9999 and not pre._entrance_running,
+      and pre.x() == -9999 and pre.y() == -9999 and not getattr(pre, '_entrance_running', False),
       '%s %s %s' % (pre.windowOpacity(), pre.x(), pre.y()))
 pre.hide()
 
@@ -262,7 +263,7 @@ from PyQt6.QtGui import QTextBlockFormat
 from src.utils.line_height import (get_line_height, apply_line_height, bind_line_height,
                                    line_height_manager, DEFAULT_LINE_HEIGHT)
 _orig_lh = get_line_height()
-check('Q11a 默认 1.4', DEFAULT_LINE_HEIGHT == 1.4)
+check('Q11a 默认 1.0', DEFAULT_LINE_HEIGHT == 1.0)
 te = QTextEdit()
 te.setPlainText('a\nb\nc')
 bind_line_height(te)
@@ -296,7 +297,7 @@ check('Q11g 设置页接线+保存广播', '_line_height_combo' in src_text('mai
       and 'line_height_manager().set_value' in src_text('main.py'))
 check('Q11h 中英 key 同步', all(k in src_text('utils/i18n_en.py')
       for k in ('行距:', '舒适 (1.4)', '原文/译文框的行距倍数')))
-check('Q11i config 默认键', "'line_height': 1.4" in src_text('config.py'))
+check('Q11i config 默认键', "'line_height': 1.0" in src_text('config.py'))
 
 # -- 先前关键不变量 ------------------------------------------------------
 check('P1 动画时钟高帧档', re.search(r'TICK_MS = (4|8)\b', src_text('ui/anim_clock.py')) is not None)

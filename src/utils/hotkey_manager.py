@@ -211,31 +211,48 @@ class ExactGlobalHotKeys:
     def _on_press(self, key, injected):
         if injected:
             return
-        # 先用"上一次事件的时间"判断静默期并校准，再更新本次事件时间
-        self._resync_modifiers()
-        import time as _time
-        self._last_event_time = _time.monotonic()
-        ck = self._listener.canonical(key)
-        if ck in self._pressed:
-            return
-        self._pressed.add(ck)
-        current = frozenset(self._pressed)
-        for combo_keys, callback in self._combos:
-            if current == combo_keys:
-                try:
-                    callback()
-                except Exception:
-                    # 回调异常不能向上抛：pynput 会因此静默停掉整个监听线程
-                    pass
+        try:
+            # 先用"上一次事件的时间"判断静默期并校准，再更新本次事件时间
+            self._resync_modifiers()
+            import time as _time
+            self._last_event_time = _time.monotonic()
+            ck = self._listener.canonical(key)
+            if ck in self._pressed:
                 return
+            self._pressed.add(ck)
+            current = frozenset(self._pressed)
+            for combo_keys, callback in self._combos:
+                if current == combo_keys:
+                    try:
+                        callback()
+                    except Exception:
+                        # 回调异常不能向上抛：pynput 会因此静默停掉整个监听线程
+                        pass
+                    return
+        except Exception as e:
+            # 任何按键事件都不允许杀死监听线程：pynput 对回调异常会静默停线程，
+            # 表现为「按快捷键就线程退出→重建→再按再退」的死循环。
+            self._log_handler_error('press', e)
 
     def _on_release(self, key, injected):
         if injected:
             return
+        try:
+            import time as _time
+            self._last_event_time = _time.monotonic()
+            ck = self._listener.canonical(key)
+            self._pressed.discard(ck)
+        except Exception as e:
+            self._log_handler_error('release', e)
+
+    def _log_handler_error(self, kind, exc):
+        """按键回调异常节流记录（60s 一次），避免刷屏但保留根因。"""
         import time as _time
-        self._last_event_time = _time.monotonic()
-        ck = self._listener.canonical(key)
-        self._pressed.discard(ck)
+        now = _time.monotonic()
+        if now - getattr(self, '_handler_err_last', 0.0) < 60.0:
+            return
+        self._handler_err_last = now
+        log_error(f"热键按键回调异常({kind})，已忽略以保持监听存活: {exc}")
 
 
 class HotkeyManager(QObject):
@@ -351,6 +368,24 @@ class HotkeyManager(QObject):
         except Exception as e:
             log_error(f"热键监听线程退出异常: {e}")
 
+    def _verify_rebuilt(self, lst):
+        """重建 200ms 后校验监听线程存活；立即退出则记录根因与连续次数。"""
+        if self._listener is not lst:
+            return  # 已被更新的重建取代
+        inner = getattr(lst, '_listener', None)
+        try:
+            alive = inner is None or inner.is_alive()
+        except Exception:
+            alive = True
+        if alive:
+            self._consecutive_immediate_dead = 0
+            return
+        self._consecutive_immediate_dead = getattr(self, '_consecutive_immediate_dead', 0) + 1
+        self._log_dead_listener_thread()
+        log_error(
+            f"热键重建后监听线程立即退出(连续{self._consecutive_immediate_dead}次)："
+            f"钩子可能被系统/安全软件拦截，或存在按键回调异常，见上一条退出异常日志")
+
     def _on_watchdog(self):
         """看门狗（每 5 分钟）：无条件重建监听器，兜底恢复被静默卸载的钩子。"""
         if not self._hotkeys:
@@ -413,6 +448,10 @@ class HotkeyManager(QObject):
             self._listener = ExactGlobalHotKeys(pynput_hotkeys)
             self._listener.start()
             self._is_listening = True
+            # 重建后校验线程真的活着：若立即退出说明钩子装不上/被拦截，
+            # 记录根因而不误报"已注册"成功。
+            _lst = self._listener
+            QTimer.singleShot(200, lambda: self._verify_rebuilt(_lst))
 
             hotkey_info = ', '.join(f'{n}: {h}' for n, h in self._hotkeys.items())
             log_info(f"已注册全局热键: {hotkey_info}")

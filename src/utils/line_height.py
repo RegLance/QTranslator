@@ -1,4 +1,4 @@
-"""原文/译文行距设置（config: font.line_height，默认 1.4）。
+"""原文/译文行距设置（config: font.line_height，默认 1.0）。
 
 Qt 富文本引擎不支持 CSS line-height，QLabel 表面（历史/词汇详情、chat 气泡）
 无法用这套；本设置作用于 QTextEdit 表面：翻译窗原文框/译文框（差异视图复用译文框）。
@@ -17,7 +17,7 @@ except ImportError:
     from src.config import get_config
 
 LINE_HEIGHT_CHOICES = (1.0, 1.2, 1.4, 1.6, 1.8)
-DEFAULT_LINE_HEIGHT = 1.4
+DEFAULT_LINE_HEIGHT = 1.0
 MIN_LINE_HEIGHT = 1.0
 MAX_LINE_HEIGHT = 2.0
 

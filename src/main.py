@@ -2627,7 +2627,7 @@ class SettingsDialog(QWidget):
         for v in LINE_HEIGHT_CHOICES:
             self._line_height_combo.addItem(labels[v], v)
         idx = self._line_height_combo.findData(cur)
-        self._line_height_combo.setCurrentIndex(idx if idx >= 0 else 2)
+        self._line_height_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._line_height_combo.blockSignals(False)
 
     def _load_settings(self):

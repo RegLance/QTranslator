@@ -352,7 +352,7 @@ def _parse_register_hotkey(hotkey: str):
 
 
 class _HotkeyNativeFilter(QAbstractNativeEventFilter):
-    """接收 WM_HOTKEY（RegisterHotKey 主路径）与睡眠唤醒重注册。"""
+    """睡眠唤醒重注册（WM_HOTKEY 由独立 Win32 窗的 WNDPROC 接收，不走 Qt 过滤器）。"""
 
     def __init__(self, owner):
         super().__init__()
@@ -363,9 +363,6 @@ class _HotkeyNativeFilter(QAbstractNativeEventFilter):
             if eventType != b'windows_generic_MSG':
                 return False, 0
             msg = ctypes.wintypes.MSG.from_address(int(message))
-            if msg.message == _WM_HOTKEY and msg.hwnd == self._owner._hwnd:
-                self._owner._on_wm_hotkey(int(msg.wParam))
-                return True, 0
             if msg.message == _WM_POWERBROADCAST and \
                     int(msg.wParam) == _PBT_APMRESUMEAUTOMATIC:
                 # 睡眠/唤醒后 RegisterHotKey 会丢失，需重注册
@@ -373,6 +370,72 @@ class _HotkeyNativeFilter(QAbstractNativeEventFilter):
         except Exception:
             pass
         return False, 0
+
+
+# ── 独立 Win32 隐藏窗接收 WM_HOTKEY ────────────────────────────────
+# Qt 隐藏窗（未 show / WA_DontShowOnScreen）收 posted 消息不可靠，
+# 故用 CreateWindowExW 建一个从不 ShowWindow 的普通隐藏窗 + 自己的 WNDPROC，
+# RegisterHotKey 的 WM_HOTKEY 直接 posted 到该 hwnd，由 WNDPROC 转发给 manager。
+_WNDPROC = ctypes.WINFUNCTYPE(
+    ctypes.c_long, ctypes.wintypes.HWND, ctypes.c_uint,
+    ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM)
+_hotkey_wnd_owners = {}
+_hotkey_wndproc_ref = None
+_hotkey_class_atom = 0
+_HOTKEY_WND_CLASS = 'QTranslatorHotkeyWnd'
+
+
+class _WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ('style', ctypes.c_uint),
+        ('lpfnWndProc', _WNDPROC),
+        ('cbClsExtra', ctypes.c_int),
+        ('cbWndExtra', ctypes.c_int),
+        ('hInstance', ctypes.wintypes.HINSTANCE),
+        ('hIcon', ctypes.wintypes.HANDLE),
+        ('hCursor', ctypes.wintypes.HANDLE),
+        ('hbrBackground', ctypes.wintypes.HANDLE),
+        ('lpszMenuName', ctypes.wintypes.LPCWSTR),
+        ('lpszClassName', ctypes.wintypes.LPCWSTR),
+    ]
+
+
+def _hotkey_wndproc(hwnd, msg, wp, lp):
+    if msg == _WM_HOTKEY:
+        log_info(f"收到 WM_HOTKEY id={int(wp)} hwnd={hwnd:#x}")
+        owner = _hotkey_wnd_owners.get(hwnd)
+        if owner is not None:
+            try:
+                owner._on_wm_hotkey(int(wp))
+            except Exception:
+                pass
+        return 0
+    return ctypes.windll.user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+
+def _setup_win32_api():
+    u = ctypes.windll.user32
+    k = ctypes.windll.kernel32
+    u.DefWindowProcW.restype = ctypes.c_long
+    u.DefWindowProcW.argtypes = [ctypes.wintypes.HWND, ctypes.c_uint,
+                                 ctypes.wintypes.WPARAM, ctypes.wintypes.LPARAM]
+    u.CreateWindowExW.restype = ctypes.wintypes.HWND
+    u.CreateWindowExW.argtypes = [ctypes.wintypes.DWORD, ctypes.wintypes.LPCWSTR,
+                                  ctypes.wintypes.LPCWSTR, ctypes.wintypes.DWORD,
+                                  ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  ctypes.wintypes.HWND, ctypes.wintypes.HMENU,
+                                  ctypes.wintypes.HINSTANCE, ctypes.wintypes.LPVOID]
+    u.RegisterHotKey.restype = ctypes.wintypes.BOOL
+    u.RegisterHotKey.argtypes = [ctypes.wintypes.HWND, ctypes.c_int,
+                                 ctypes.c_uint, ctypes.c_uint]
+    u.UnregisterHotKey.restype = ctypes.wintypes.BOOL
+    u.UnregisterHotKey.argtypes = [ctypes.wintypes.HWND, ctypes.c_int]
+    u.DestroyWindow.restype = ctypes.wintypes.BOOL
+    u.DestroyWindow.argtypes = [ctypes.wintypes.HWND]
+    u.RegisterClassW.restype = ctypes.c_ushort
+    u.RegisterClassW.argtypes = [ctypes.POINTER(_WNDCLASSW)]
+    k.GetModuleHandleW.restype = ctypes.wintypes.HINSTANCE
+    k.GetModuleHandleW.argtypes = [ctypes.wintypes.LPCWSTR]
 
 
 class HotkeyManager(QObject):
@@ -500,23 +563,50 @@ class HotkeyManager(QObject):
         return self._rebuild_listener(reason='reinstall')
 
     def _ensure_msg_window(self):
-        """创建隐藏消息窗接收 WM_HOTKEY；无 GUI app（测试）时返回 False 走兜底。"""
+        """建独立 Win32 隐藏窗接收 WM_HOTKEY；非 win32 返回 False 走兜底。"""
+        global _hotkey_wndproc_ref, _hotkey_class_atom
         if sys.platform != 'win32':
             return False
         if self._hwnd:
             return True
-        app = QApplication.instance()
-        if app is None or not isinstance(app, QApplication):
-            return False
         try:
-            self._msg_win = QWidget()
-            self._msg_win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
-            self._hwnd = int(self._msg_win.winId())
-            self._native_filter = _HotkeyNativeFilter(self)
-            app.installNativeEventFilter(self._native_filter)
+            _setup_win32_api()
+            u = ctypes.windll.user32
+            k = ctypes.windll.kernel32
+            hinst = k.GetModuleHandleW(None)
+            if not _hotkey_class_atom:
+                _hotkey_wndproc_ref = _WNDPROC(_hotkey_wndproc)
+                wc = _WNDCLASSW()
+                wc.style = 0
+                wc.lpfnWndProc = _hotkey_wndproc_ref
+                wc.cbClsExtra = 0
+                wc.cbWndExtra = 0
+                wc.hInstance = hinst
+                wc.hIcon = None
+                wc.hCursor = None
+                wc.hbrBackground = None
+                wc.lpszMenuName = None
+                wc.lpszClassName = _HOTKEY_WND_CLASS
+                _hotkey_class_atom = u.RegisterClassW(ctypes.byref(wc))
+                if not _hotkey_class_atom and k.GetLastError() != 1410:
+                    log_warning(f"热键窗类注册失败 err={k.GetLastError()}，走 LL 兜底")
+                    return False
+            hwnd = u.CreateWindowExW(0, _HOTKEY_WND_CLASS, 'QTranslatorHotkey',
+                                     0, 0, 0, 0, 0, None, None, hinst, None)
+            if not hwnd:
+                log_warning(f"热键隐藏窗创建失败 err={k.GetLastError()}，走 LL 兜底")
+                return False
+            self._hwnd = int(hwnd)
+            _hotkey_wnd_owners[self._hwnd] = self
+            # 睡眠唤醒重注册仍走 Qt 原生过滤器（广播消息到 Qt 窗）
+            app = QApplication.instance()
+            if app is not None and self._native_filter is None:
+                self._native_filter = _HotkeyNativeFilter(self)
+                app.installNativeEventFilter(self._native_filter)
+            log_info(f"热键隐藏窗已创建 hwnd={self._hwnd:#x}")
             return True
         except Exception as e:
-            log_warning(f"热键消息窗创建失败，走 LL 兜底: {e}")
+            log_warning(f"热键隐藏窗异常，走 LL 兜底: {e}")
             self._hwnd = None
             return False
 
@@ -555,12 +645,15 @@ class HotkeyManager(QObject):
                 pass
 
     def _on_wm_hotkey(self, hid):
+        log_debug(f"收到 WM_HOTKEY id={hid}")
         for n, i in self._reg_ids.items():
             if i == hid:
                 self._dispatch_name(n)
                 return
+        log_warning(f"WM_HOTKEY id={hid} 无对应热键（可能已注销）")
 
     def _dispatch_name(self, name):
+        log_info(f"热键触发分发: {name}")
         if name == 'writing':
             self._on_writing_hotkey_pressed()
         elif name == 'selection_translate':
@@ -844,9 +937,13 @@ class HotkeyManager(QObject):
             if app is not None:
                 app.removeNativeEventFilter(self._native_filter)
             self._native_filter = None
-        if self._msg_win is not None:
-            self._msg_win.deleteLater()
-            self._msg_win = None
+        if self._hwnd:
+            _hotkey_wnd_owners.pop(self._hwnd, None)
+            try:
+                ctypes.windll.user32.DestroyWindow(self._hwnd)
+            except Exception:
+                pass
+        self._msg_win = None
         self._hwnd = None
         if self._listener is not None:
             try:

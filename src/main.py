@@ -4437,7 +4437,7 @@ class MainController(QObject):
 
     def _on_hotkey_triggered(self):
         """热键触发时显示/隐藏翻译窗口（实现切换功能）"""
-        log_debug("热键触发")
+        log_info("热键触发→显示/隐藏翻译窗")
 
         # 如果翻译窗口已经可见且未最小化
         if self._translator_window.isVisible() and not self._translator_window.is_minimized():

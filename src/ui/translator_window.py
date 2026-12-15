@@ -558,6 +558,8 @@ class TranslatorWindow(QWidget):
         self._char_timer.timeout.connect(self._flush_char)
         self._char_acc = 0.0  # 分数累加器：每帧发射 floor(acc) 字，颗粒 1~2 字
         self._char_rate = 300.0  # 字/秒，与旧 10ms×3 字同速，仅颗粒更细
+        self._char_last_t = None  # 上次发射的真实时刻（Windows 定时器粒度≈16ms，
+        # 名义 interval 不可信，累加必须用真实间隔否则速率被粒度吃掉变慢）
         self._pending_finish_callback = None  # 缓冲区清空后的完成回调
 
         self._collect_refresh_timer = QTimer(self)
@@ -3088,6 +3090,7 @@ class TranslatorWindow(QWidget):
             # 启动逐字输出定时器（如果尚未启动）
             if not self._char_timer.isActive():
                 self._char_acc = 0.0
+                self._char_last_t = time.monotonic()
                 self._char_timer.start()
         except RuntimeError:
             # 窗口已被销毁，忽略
@@ -3099,6 +3102,7 @@ class TranslatorWindow(QWidget):
             if not self._char_queue:
                 # 缓冲区为空，停止定时器
                 self._char_timer.stop()
+                self._char_last_t = None
                 # 如果流式已结束且缓冲区清空，执行完成回调
                 if hasattr(self, '_pending_finish_callback') and self._pending_finish_callback:
                     callback = self._pending_finish_callback
@@ -3106,11 +3110,15 @@ class TranslatorWindow(QWidget):
                     callback()
                 return
 
-            # 丝滑档：定时器运行期按 250Hz 帧节拍 + 分数累加器发射，每帧 1~2 字
-            # （速率≈300字/秒不变），替代旧 10ms×3 字的粗颗粒跳字；
+            # 丝滑档：按真实经过时间累加发射（Windows WM_TIMER 粒度≈16ms，
+            # 4ms 名义 interval 实际≈62Hz；用名义值累加会把 300字/秒吃成≈75）。
             # 手动/探针调用（定时器未运行）保持旧批量语义一次最多 3 字。
             if self._char_timer.isActive():
-                self._char_acc += self._char_rate * (self._char_timer.interval() / 1000.0)
+                now = time.monotonic()
+                last = self._char_last_t if self._char_last_t is not None else now
+                dt = min(max(now - last, 0.0), 0.05)
+                self._char_last_t = now
+                self._char_acc += self._char_rate * dt
                 batch_size = int(self._char_acc)
                 self._char_acc -= batch_size
                 if batch_size <= 0:

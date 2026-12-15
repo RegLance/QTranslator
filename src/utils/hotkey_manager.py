@@ -11,9 +11,14 @@
 - 选中内容翻译热键（Excel/PPT 等场景）
 """
 import sys
+import time
+import ctypes
+import ctypes.wintypes
 import threading
 from typing import Optional, Callable, Dict
-from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot, Qt, QMetaObject, QTimer
+from PyQt6.QtCore import (QObject, pyqtSignal, pyqtSlot, Qt, QMetaObject, QTimer,
+                          QAbstractNativeEventFilter)
+from PyQt6.QtWidgets import QApplication, QWidget
 
 try:
     from ..utils.logger import log_info, log_error, log_debug, log_warning
@@ -255,6 +260,121 @@ class ExactGlobalHotKeys:
         log_error(f"热键按键回调异常({kind})，已忽略以保持监听存活: {exc}")
 
 
+# ── RegisterHotKey 主路径（OS 维护，无 LL 钩子超时卸载问题）─────────────
+# 参考 SoundSwitch / global_hotkey 的结论：优先 RegisterHotKey（WM_HOTKEY），
+# LL 钩子仅作注册失败/保留组合的兜底。RegisterHotKey 由系统维护，不会像
+# WH_KEYBOARD_LL 那样被 LowLevelHooksTimeout 静默卸载，也不被杀软当钩子标记。
+_MOD_ALT = 0x1
+_MOD_CONTROL = 0x2
+_MOD_SHIFT = 0x4
+_MOD_WIN = 0x8
+_MOD_NOREPEAT = 0x4000
+_WM_HOTKEY = 0x0312
+_WM_POWERBROADCAST = 0x0218
+_PBT_APMRESUMEAUTOMATIC = 0x0012
+
+# 特殊键 / OEM 键 -> 虚拟键码（字母数字走 ord，F 键走 0x70+n-1）
+_VK_MAP = {
+    'space': 0x20, 'tab': 0x09, 'enter': 0x0D, 'return': 0x0D,
+    'backspace': 0x08, 'delete': 0x2E, 'del': 0x2E,
+    'escape': 0x1B, 'esc': 0x1B, 'home': 0x24, 'end': 0x23,
+    'insert': 0x2D, 'ins': 0x2D, 'pageup': 0x21, 'pgup': 0x21,
+    'pagedown': 0x22, 'pgdown': 0x22, 'up': 0x26, 'down': 0x28,
+    'left': 0x25, 'right': 0x27, 'capslock': 0x14, 'numlock': 0x90,
+    'scrolllock': 0x91, 'print': 0x2C, 'printscreen': 0x2C,
+    'sysreq': 0x2C, 'pause': 0x13, 'menu': 0x5D,
+    '`': 0xC0, '-': 0xBD, '=': 0xBB, '[': 0xDB, ']': 0xDD,
+    '\\': 0xDC, ';': 0xBA, "'": 0xDE, ',': 0xBC, '.': 0xBE, '/': 0xBF,
+    '+': 0xBB,
+}
+
+
+def _parse_register_hotkey(hotkey: str):
+    """Qt 格式热键 -> (RegisterHotKey 修饰 flags, vk)；不支持返回 None（走 LL 兜底）。
+
+    RegisterHotKey 只支持「修饰键 + 单个触发键」；多触发键、纯修饰键、
+    AltGr 等无法表达的组合返回 None 交给 pynput 兜底。
+    """
+    try:
+        if hotkey == '+':
+            parts = ['+']
+        elif hotkey.endswith('++'):
+            parts = hotkey[:-2].split('+') + ['+']
+        else:
+            parts = hotkey.split('+')
+        mods = 0
+        trigger = None
+        for part in parts:
+            p = part.strip()
+            low = p.lower()
+            if not p:
+                return None
+            if low in ('ctrl', 'control'):
+                mods |= _MOD_CONTROL
+            elif low == 'shift':
+                mods |= _MOD_SHIFT
+            elif low == 'alt':
+                mods |= _MOD_ALT
+            elif low in ('meta', 'win', 'super'):
+                mods |= _MOD_WIN
+            elif low in ('altgr', 'mode_switch'):
+                return None  # RegisterHotKey 无 AltGr，走兜底
+            elif low == 'backtab':
+                if trigger is not None:
+                    return None
+                trigger = 'tab'
+                mods |= _MOD_SHIFT
+            else:
+                if trigger is not None:
+                    return None  # 多触发键不支持
+                trigger = p
+        if trigger is None:
+            return None  # 纯修饰键不支持
+        low = trigger.lower()
+        if low in _GRAVE_KEY_ALIASES or trigger in _GRAVE_KEY_ALIASES:
+            return mods, 0xC0
+        if low in _VK_MAP:
+            return mods, _VK_MAP[low]
+        if len(trigger) == 1:
+            ch = trigger.upper()
+            if ch.isalnum():
+                return mods, ord(ch)
+            if trigger in _VK_MAP:
+                return mods, _VK_MAP[trigger]
+            return None
+        if low.startswith('f') and low[1:].isdigit():
+            n = int(low[1:])
+            if 1 <= n <= 24:
+                return mods, 0x70 + n - 1
+        return None
+    except Exception:
+        return None
+
+
+class _HotkeyNativeFilter(QAbstractNativeEventFilter):
+    """接收 WM_HOTKEY（RegisterHotKey 主路径）与睡眠唤醒重注册。"""
+
+    def __init__(self, owner):
+        super().__init__()
+        self._owner = owner
+
+    def nativeEventFilter(self, eventType, message):
+        try:
+            if eventType != b'windows_generic_MSG':
+                return False, 0
+            msg = ctypes.wintypes.MSG.from_address(int(message))
+            if msg.message == _WM_HOTKEY and msg.hwnd == self._owner._hwnd:
+                self._owner._on_wm_hotkey(int(msg.wParam))
+                return True, 0
+            if msg.message == _WM_POWERBROADCAST and \
+                    int(msg.wParam) == _PBT_APMRESUMEAUTOMATIC:
+                # 睡眠/唤醒后 RegisterHotKey 会丢失，需重注册
+                QTimer.singleShot(0, self._owner.reinstall_all)
+        except Exception:
+            pass
+        return False, 0
+
+
 class HotkeyManager(QObject):
     """全局热键管理器（基于 pynput.keyboard.GlobalHotKeys）"""
 
@@ -273,9 +393,25 @@ class HotkeyManager(QObject):
     def __init__(self):
         super().__init__()
         self._hotkeys: Dict[str, str] = {}  # hotkey_name -> hotkey_string (Qt 格式)
-        self._listener = None  # pynput GlobalHotKeys 实例
+        self._listener = None  # pynput GlobalHotKeys 实例（仅兜底组合）
         self._is_listening = False
+        # RegisterHotKey 主路径状态
+        self._reg_ids: Dict[str, int] = {}  # name -> hotkey id
+        self._reg_meta: Dict[str, tuple] = {}  # name -> (mods, vk)
+        self._fallback: Dict[str, str] = {}  # name -> hotkey（RegisterHotKey 不支持/失败者）
+        self._next_id = 1
+        self._msg_win = None
+        self._hwnd = None
+        self._native_filter = None
         self._restart_lock = threading.Lock()
+        # 诊断计数：重建次数/触发源/线程寿命/速率，供排查"钩子反复卸载重装"
+        self._rebuild_count = 0
+        self._rebuild_reasons = []  # [(monotonic, reason)] 保留最近 200 条
+        self._last_start_mono = 0.0
+        self._last_rebuild_reason = ''
+        self._last_heartbeat_mono = 0.0
+        self._last_rate_warn_mono = 0.0
+        self._proc_start_mono = time.monotonic()
         # 看门狗定时器（本对象在主线程创建，定时器也在主线程触发）
         self._watchdog_timer = QTimer(self)
         self._watchdog_timer.timeout.connect(self._on_watchdog)
@@ -304,7 +440,13 @@ class HotkeyManager(QObject):
             return False
 
         self._hotkeys[name] = hotkey
-        return self._rebuild_listener()
+        mode = self._register_one(name, hotkey)
+        if mode == 'fallback':
+            self._fallback[name] = hotkey
+        else:
+            self._fallback.pop(name, None)
+        self._rebuild_listener(reason='register')
+        return True
 
     def unregister_hotkey(self, name: str = None):
         """注销热键
@@ -313,11 +455,16 @@ class HotkeyManager(QObject):
             name: 热键名称，如果为 None 则注销所有热键
         """
         if name is None:
+            for n in list(self._reg_ids):
+                self._unregister_one(n)
             self._hotkeys.clear()
+            self._fallback.clear()
         elif name in self._hotkeys:
             del self._hotkeys[name]
+            self._unregister_one(name)
+            self._fallback.pop(name, None)
 
-        self._rebuild_listener()
+        self._rebuild_listener(reason='unregister')
 
     def reinstall_all(self) -> bool:
         """重建热键监听器（用于锁屏恢复、保存设置等场景）
@@ -329,20 +476,129 @@ class HotkeyManager(QObject):
         Returns:
             bool: 是否成功重建
         """
-        return self._rebuild_listener()
+        # RegisterHotKey 主路径：先注销再重注册（睡眠/唤醒/锁屏恢复后系统会丢失注册）
+        for n, (mods, vk) in list(self._reg_meta.items()):
+            hid = self._reg_ids.get(n)
+            if hid is None or not self._hwnd:
+                continue
+            try:
+                ctypes.windll.user32.UnregisterHotKey(self._hwnd, hid)
+            except Exception:
+                pass
+            try:
+                ok = ctypes.windll.user32.RegisterHotKey(
+                    self._hwnd, hid, mods | _MOD_NOREPEAT, vk)
+            except Exception:
+                ok = False
+            if not ok:
+                # 重注册失败（如被别的进程抢占）→ 降级 LL 兜底
+                self._reg_ids.pop(n, None)
+                self._reg_meta.pop(n, None)
+                if n in self._hotkeys:
+                    self._fallback[n] = self._hotkeys[n]
+                log_warning(f"热键[{n}] 重注册失败，降级 LL 钩子兜底")
+        return self._rebuild_listener(reason='reinstall')
+
+    def _ensure_msg_window(self):
+        """创建隐藏消息窗接收 WM_HOTKEY；无 GUI app（测试）时返回 False 走兜底。"""
+        if sys.platform != 'win32':
+            return False
+        if self._hwnd:
+            return True
+        app = QApplication.instance()
+        if app is None or not isinstance(app, QApplication):
+            return False
+        try:
+            self._msg_win = QWidget()
+            self._msg_win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+            self._hwnd = int(self._msg_win.winId())
+            self._native_filter = _HotkeyNativeFilter(self)
+            app.installNativeEventFilter(self._native_filter)
+            return True
+        except Exception as e:
+            log_warning(f"热键消息窗创建失败，走 LL 兜底: {e}")
+            self._hwnd = None
+            return False
+
+    def _register_one(self, name, hotkey):
+        """尝试 RegisterHotKey 主路径；不支持/失败返回 'fallback'。"""
+        parsed = _parse_register_hotkey(hotkey)
+        if parsed is None:
+            return 'fallback'
+        if not self._ensure_msg_window():
+            return 'fallback'
+        mods, vk = parsed
+        hid = self._next_id
+        self._next_id += 1
+        try:
+            ok = ctypes.windll.user32.RegisterHotKey(
+                self._hwnd, hid, mods | _MOD_NOREPEAT, vk)
+        except Exception:
+            ok = False
+        if ok:
+            self._reg_ids[name] = hid
+            self._reg_meta[name] = (mods, vk)
+            log_info(f"热键[{name}] '{hotkey}' 走 RegisterHotKey "
+                     f"id={hid} mods={mods} vk={vk:#x}")
+            return 'registered'
+        err = ctypes.GetLastError()
+        log_warning(f"热键[{name}] '{hotkey}' RegisterHotKey 失败(err={err})，回退 LL 钩子")
+        return 'fallback'
+
+    def _unregister_one(self, name):
+        hid = self._reg_ids.pop(name, None)
+        self._reg_meta.pop(name, None)
+        if hid is not None and self._hwnd:
+            try:
+                ctypes.windll.user32.UnregisterHotKey(self._hwnd, hid)
+            except Exception:
+                pass
+
+    def _on_wm_hotkey(self, hid):
+        for n, i in self._reg_ids.items():
+            if i == hid:
+                self._dispatch_name(n)
+                return
+
+    def _dispatch_name(self, name):
+        if name == 'writing':
+            self._on_writing_hotkey_pressed()
+        elif name == 'selection_translate':
+            self._on_selection_translate_pressed()
+        elif name == 'ai_chat':
+            self._on_ai_chat_pressed()
+        else:
+            self._on_hotkey_pressed()
 
     def check_liveness(self):
         """轻量存活检查（供外部高频健康定时器调用，开销极小）。
 
         监听线程死亡（回调异常等）时立即重建；
         钩子被静默卸载但线程仍活着的情况由 5 分钟看门狗无条件重建兜底。
+        每 60s 打一条心跳日志（重建累计/近60s速率/线程存活/距上次启动），
+        用于排查"钩子被反复卸载重装"的节奏与触发源。
         """
+        now = time.monotonic()
+        if now - self._last_heartbeat_mono >= 60.0:
+            self._last_heartbeat_mono = now
+            recent = sum(1 for t, _ in self._rebuild_reasons if now - t <= 60.0)
+            inner = getattr(self._listener, '_listener', None) if self._listener else None
+            try:
+                alive = inner is None or inner.is_alive()
+            except Exception:
+                alive = True
+            life = (now - self._last_start_mono) if self._last_start_mono else -1.0
+            log_info(
+                f"热键心跳：重建累计{self._rebuild_count} 近60s{recent}次 "
+                f"线程alive={alive} 距上次启动={life:.1f}s "
+                f"上次触发={self._last_rebuild_reason or '-'} "
+                f"进程运行={now - self._proc_start_mono:.0f}s")
         if not self._hotkeys:
             return
         if self._listener is None:
-            if self._is_listening:
+            if self._fallback and self._is_listening:
                 log_error("热键监听器实例丢失，立即重建")
-                self._rebuild_listener()
+                self._rebuild_listener(reason='instance_lost')
             return
         inner = getattr(self._listener, '_listener', None)
         try:
@@ -350,9 +606,10 @@ class HotkeyManager(QObject):
         except Exception:
             alive = True
         if not alive:
+            life = (now - self._last_start_mono) if self._last_start_mono else -1.0
             self._log_dead_listener_thread()
-            log_error("热键监听线程已退出，立即重建")
-            self._rebuild_listener()
+            log_error(f"热键监听线程已退出(存活{life:.1f}s)，立即重建")
+            self._rebuild_listener(reason='liveness')
 
     def _log_dead_listener_thread(self):
         """监听线程已退出时，取出被 pynput 吞掉的异常并记录。
@@ -382,8 +639,9 @@ class HotkeyManager(QObject):
             return
         self._consecutive_immediate_dead = getattr(self, '_consecutive_immediate_dead', 0) + 1
         self._log_dead_listener_thread()
+        life = (time.monotonic() - self._last_start_mono) if self._last_start_mono else -1.0
         log_error(
-            f"热键重建后监听线程立即退出(连续{self._consecutive_immediate_dead}次)："
+            f"热键重建后监听线程立即退出(连续{self._consecutive_immediate_dead}次, 存活{life:.2f}s)："
             f"钩子可能被系统/安全软件拦截，或存在按键回调异常，见上一条退出异常日志")
 
     def _on_watchdog(self):
@@ -391,16 +649,16 @@ class HotkeyManager(QObject):
         if not self._hotkeys:
             return
         self._log_dead_listener_thread()
-        if self._rebuild_listener():
-            log_debug("热键看门狗：监听器已定期重建")
+        if self.reinstall_all():
+            log_debug("热键看门狗：主路径重注册+兜底重建完成")
         else:
-            log_error("热键看门狗：监听器重建失败")
+            log_error("热键看门狗：恢复失败")
 
-    def _rebuild_listener(self) -> bool:
+    def _rebuild_listener(self, reason: str = 'unspecified') -> bool:
         """重建 GlobalHotKeys 监听器（核心方法）
 
         停止旧的 listener，根据当前 _hotkeys 创建新的。
-        线程安全，防止并发重建。
+        线程安全，防止并发重建。reason 记录触发源供诊断。
 
         Returns:
             bool: 是否成功构建并启动
@@ -410,6 +668,25 @@ class HotkeyManager(QObject):
             return False  # 已有重建在进行中
 
         try:
+            now = time.monotonic()
+            prev_life = (now - self._last_start_mono) if self._last_start_mono else -1.0
+            self._rebuild_count += 1
+            self._last_rebuild_reason = reason
+            self._rebuild_reasons.append((now, reason))
+            if len(self._rebuild_reasons) > 200:
+                self._rebuild_reasons = self._rebuild_reasons[-200:]
+            recent = sum(1 for t, _ in self._rebuild_reasons if now - t <= 60.0)
+            log_info(
+                f"热键重建#{self._rebuild_count} 触发={reason} "
+                f"距上次启动={prev_life:.1f}s 近60s{recent}次 "
+                f"进程运行={now - self._proc_start_mono:.0f}s")
+            if recent > 6 and now - self._last_rate_warn_mono >= 60.0:
+                self._last_rate_warn_mono = now
+                from collections import Counter
+                dist = Counter(r for t, r in self._rebuild_reasons if now - t <= 60.0)
+                log_warning(
+                    f"热键钩子高频重装：近60s {recent} 次，触发分布={dict(dist)}；"
+                    f"疑似钩子被系统/安全软件反复卸载或存活误判，结合重建#与心跳日志定位")
             # 停止旧的 listener
             if self._listener is not None:
                 try:
@@ -419,13 +696,13 @@ class HotkeyManager(QObject):
                 self._listener = None
 
             # 如果没有热键需要监听
-            if not self._hotkeys:
+            if not self._hotkeys and not self._reg_ids:
                 self._is_listening = False
                 return True
 
-            # 构建 pynput 热键字典
+            # 构建 pynput 热键字典（仅兜底组合；主路径走 RegisterHotKey 不装 LL 钩子）
             pynput_hotkeys = {}
-            for name, hotkey in self._hotkeys.items():
+            for name, hotkey in self._fallback.items():
                 pynput_format = _convert_hotkey_format(hotkey)
                 if pynput_format is None:
                     continue
@@ -440,21 +717,24 @@ class HotkeyManager(QObject):
                     pynput_hotkeys[pynput_format] = self._on_hotkey_pressed
 
             if not pynput_hotkeys:
-                self._is_listening = False
-                log_error("所有热键格式转换失败，无法注册")
-                return False
+                # 无兜底组合：不装 LL 钩子（RegisterHotKey 主路径已覆盖），
+                # 从根本上避免 WH_KEYBOARD_LL 被系统反复卸载重装的循环。
+                self._is_listening = bool(self._reg_ids)
+                return True
 
             # 创建并启动新的 listener（本模块 ExactGlobalHotKeys，精确组合匹配）
             self._listener = ExactGlobalHotKeys(pynput_hotkeys)
             self._listener.start()
             self._is_listening = True
+            self._last_start_mono = time.monotonic()
             # 重建后校验线程真的活着：若立即退出说明钩子装不上/被拦截，
             # 记录根因而不误报"已注册"成功。
             _lst = self._listener
             QTimer.singleShot(200, lambda: self._verify_rebuilt(_lst))
 
             hotkey_info = ', '.join(f'{n}: {h}' for n, h in self._hotkeys.items())
-            log_info(f"已注册全局热键: {hotkey_info}")
+            log_info(f"已注册全局热键: {hotkey_info} "
+                     f"(RegisterHotKey={len(self._reg_ids)} LL兜底={len(self._fallback)})")
             return True
 
         except Exception as e:
@@ -557,6 +837,17 @@ class HotkeyManager(QObject):
     def stop(self):
         """停止热键监听"""
         self._watchdog_timer.stop()
+        for n in list(self._reg_ids):
+            self._unregister_one(n)
+        if self._native_filter is not None:
+            app = QApplication.instance()
+            if app is not None:
+                app.removeNativeEventFilter(self._native_filter)
+            self._native_filter = None
+        if self._msg_win is not None:
+            self._msg_win.deleteLater()
+            self._msg_win = None
+        self._hwnd = None
         if self._listener is not None:
             try:
                 self._listener.stop()
@@ -564,6 +855,7 @@ class HotkeyManager(QObject):
                 pass
             self._listener = None
         self._hotkeys.clear()
+        self._fallback.clear()
         self._is_listening = False
 
     @property

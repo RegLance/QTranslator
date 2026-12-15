@@ -95,7 +95,7 @@ from PyQt6.QtCore import QCoreApplication
 _app = QCoreApplication.instance() or QCoreApplication([])
 from utils.hotkey_manager import HotkeyManager
 _mgr = HotkeyManager()
-_mgr._rebuild_listener = lambda: True
+_mgr._rebuild_listener = lambda reason='': True
 check('register_hotkey(Ctrl+Ins) passes validation',
       _mgr.register_hotkey('Ctrl+Ins', lambda: None, 'selection_translate') is True)
 check('hotkey stored as Qt string', _mgr.get_hotkey('selection_translate') == 'Ctrl+Ins')

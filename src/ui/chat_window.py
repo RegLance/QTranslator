@@ -940,7 +940,7 @@ class _SmoothWheelScroll(QScrollArea):
 
 
 class _InputResizeHandle(QFrame):
-    """输入框顶部拖拽条：按住上下拖动调整输入框高度（64~420px）。"""
+    """输入框顶部拖拽条：按住上下拖动调整输入框高度（64~420px，默认 96）。"""
 
     _MIN_H = 64
     _MAX_H = 420
@@ -1502,7 +1502,7 @@ class ChatWindow(QWidget):
 
         # 输入框顶部拖拽条：按住上下拖动调整输入框高度
         self._input_resize_handle = _InputResizeHandle(self)
-        self._input_resize_handle.setFixedHeight(6)
+        self._input_resize_handle.setFixedHeight(12)  # 加宽命中区（原 6 难选中）
         self._input_resize_handle.setCursor(Qt.CursorShape.SizeVerCursor)
         input_box_layout.addWidget(self._input_resize_handle)
 
@@ -1516,8 +1516,8 @@ class ChatWindow(QWidget):
         # 显式 IBeam 文本光标（悬停逻辑不覆盖这里，防止被窗口边缘光标切换污染）
         self._input_edit.setCursor(Qt.CursorShape.IBeamCursor)
         self._input_edit.viewport().setCursor(Qt.CursorShape.IBeamCursor)
-        # 初始高度 64px（与原设计一致）；发送图标悬浮覆盖右下角，不预留专属空间
-        self._input_edit.setFixedHeight(64)
+        # 初始高度 96px（用户反馈 64 偏小）；发送图标悬浮覆盖右下角，不预留专属空间
+        self._input_edit.setFixedHeight(96)
         self._input_edit.installEventFilter(self)
         # 粘贴图片 / 拖拽图片文件 → 进缩略图条（不插入富文本）
         self._input_edit.image_pasted.connect(self._attach_image)
@@ -2174,10 +2174,19 @@ class ChatWindow(QWidget):
                 self._resize_start_geo = self.geometry()
                 self.setCursor(self._resize_cursor(edge))
                 self.grabMouse()  # 拖出窗口外仍能收到移动与释放
-            elif not self._is_maximized and self._title_bar.geometry().contains(pos):
-                self._is_dragging = True
-                self._drag_start_pos = event.globalPosition().toPoint()
-                self._drag_window_start_pos = self.pos()
+            elif self._title_bar.geometry().contains(pos):
+                # 交给 Windows 原生标题栏拖拽 → 贴边 Snap / Win11 布局可用
+                # （最大化时原生拖拽会自动还原并跟随）；失败回退手动拖拽
+                try:
+                    from .win_snap import start_caption_drag
+                except ImportError:
+                    from src.ui.win_snap import start_caption_drag
+                if not start_caption_drag(self):
+                    if not self._is_maximized:
+                        self._is_dragging = True
+                        self._drag_start_pos = event.globalPosition().toPoint()
+                        self._drag_window_start_pos = self.pos()
+                return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -2258,10 +2267,12 @@ class ChatWindow(QWidget):
         )
         is_hover_target = (is_child or obj is self._input_edit) and not has_own_cursor
 
-        # 子控件（内容容器及其后代）上的边缘按下：子控件占满窗口，
-        # 不拦截的话边缘按下事件到不了窗口，缩放无法启动
+        # 子控件（内容容器及其后代、输入框）上的边缘按下：子控件占满窗口，
+        # 不拦截的话边缘按下事件到不了窗口，缩放无法启动。
+        # 输入框贴底边，必须纳入拦截，否则底边/底角选不中（用户反馈边缘难选）
         if (
-            is_child
+            (is_child or obj is self._input_edit
+             or self._input_edit.isAncestorOf(obj))
             and not isinstance(obj, (QAbstractButton, QAbstractSlider))
             and event.type() == event.Type.MouseButtonPress
             and event.button() == Qt.MouseButton.LeftButton
@@ -2276,16 +2287,20 @@ class ChatWindow(QWidget):
                 self.grabMouse()  # 拖出控件/窗口外仍能收到移动与释放
                 return True
 
-        # 悬停同步缩放光标；离开边缘立即还原（行为同翻译窗口）
-        if is_hover_target and event.type() == event.Type.MouseMove \
+        # 悬停同步缩放光标；边缘命中优先于控件自有光标（输入框贴底边也要
+        # 显示缩放光标），离开边缘立即还原（行为同翻译窗口）
+        if (is_child or obj is self._input_edit
+                or self._input_edit.isAncestorOf(obj)) \
+                and event.type() == event.Type.MouseMove \
                 and not self._resize_edge and not self._is_dragging:
             pos = self.mapFromGlobal(obj.mapToGlobal(event.position().toPoint()))
             edge = self._edge_at(pos)
-            if edge and not self._is_maximized:
+            if edge and not self._is_maximized \
+                    and not isinstance(obj, QAbstractButton):
                 cursor = self._resize_cursor(edge)
                 self.setCursor(QCursor(cursor))
                 obj.setCursor(QCursor(cursor))
-            else:
+            elif is_hover_target:
                 self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
                 obj.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
         elif is_hover_target and event.type() == event.Type.Leave:

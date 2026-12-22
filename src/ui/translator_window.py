@@ -3810,10 +3810,18 @@ class TranslatorWindow(QWidget):
             else:
                 # 不是边缘区域，检测标题栏拖动
                 if self._title_bar_rect_in_window().contains(pos) and not self._is_over_title_bar_buttons(pos):
-                    self._is_dragging = True
-                    self._drag_start_pos = event.globalPosition().toPoint()
-                    self._drag_window_start_pos = self.pos()
-                    self.grabMouse()  # 拖出窗口外仍能收到移动与释放
+                    # 交给 Windows 原生标题栏拖拽 → 贴边 Snap / Win11 布局可用；
+                    # 失败（非 win32 等）回退手动拖拽
+                    try:
+                        from .win_snap import start_caption_drag
+                    except ImportError:
+                        from src.ui.win_snap import start_caption_drag
+                    if not start_caption_drag(self):
+                        self._is_dragging = True
+                        self._drag_start_pos = event.globalPosition().toPoint()
+                        self._drag_window_start_pos = self.pos()
+                        self.grabMouse()  # 拖出窗口外仍能收到移动与释放
+                    return
 
         super().mousePressEvent(event)
 

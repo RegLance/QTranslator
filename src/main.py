@@ -4471,6 +4471,11 @@ class MainController(QObject):
         取词优先级：UIA → selection-hook（仅启用划词时）→ 剪贴板模拟 Ctrl+C。
         「启用划词」关闭时仍可用 UIA 与剪贴板路径，仅跳过 selection-hook。
         """
+        # 冷却 400ms：连按/误触多次触发时只处理一次，避免剪贴板探测刷屏
+        _now = time.monotonic()
+        if _now - getattr(self, '_last_selection_trigger', 0.0) < 0.4:
+            return
+        self._last_selection_trigger = _now
         log_debug("选中翻译热键触发")
 
         cursor_pos = QCursor.pos()
@@ -4631,9 +4636,9 @@ class MainController(QObject):
             time.sleep(0.12)
 
             copied_text = pyperclip_module.paste()
-            log_info(f"[写作诊断] 剪贴板选区探测: "
-                     f"is_marker={copied_text == marker}, "
-                     f"{self._format_text_snapshot(copied_text)}")
+            log_debug(f"[写作诊断] 剪贴板选区探测: "
+                      f"is_marker={copied_text == marker}, "
+                      f"{self._format_text_snapshot(copied_text)}")
 
             if saved_clipboard is not None:
                 try:

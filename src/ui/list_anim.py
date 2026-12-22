@@ -22,9 +22,11 @@ except ImportError:
 
 
 def fade_remove_row(list_widget, row: int, on_done,
-                    text_color=None, ms: int = 160):
-    """淡出并塌陷指定行，动画结束后 takeItem 并调用 on_done()。
+                    text_color=None, ms: int = 160, collapse: bool = True):
+    """淡出并（可选）塌陷指定行，动画结束后 takeItem 并调用 on_done()。
 
+    collapse=False 时只淡出文字、保持高度不变，结束才一次性移除，
+    避免行高逐渐收缩带来的「缩一下」观感（会话删除用）。
     返回 PreciseAnimDriver（调用方保留引用即可，parent 为列表）。
     行不存在时立即调用 on_done()。
     """
@@ -49,7 +51,8 @@ def fade_remove_row(list_widget, row: int, on_done,
         c = QColor(base)
         c.setAlphaF(p)
         item.setForeground(QBrush(c))
-        item.setSizeHint(QSize(w, max(1, int(round(h0 * p)))))
+        if collapse:
+            item.setSizeHint(QSize(w, max(1, int(round(h0 * p)))))
 
     def done():
         try:

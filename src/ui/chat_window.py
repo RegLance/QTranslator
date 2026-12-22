@@ -1612,6 +1612,9 @@ class ChatWindow(QWidget):
         text1 = t['text_primary']
         text2 = t['text_secondary']
         accent = t['accent_color']
+        # 气泡描边：通用 border_color 在浅色主题下过淡（用户反馈对话框颜色太淡），
+        # 改用 text_secondary 半透明混色；0.35 为「比原 border 实、比 0.5 淡」的折中
+        bubble_border = _T._with_alpha(text2, 0.35)
         font_size = self._config.get('font.size', 15)
 
         self._content_frame.setStyleSheet(f"""
@@ -1735,12 +1738,12 @@ class ChatWindow(QWidget):
             #messageView QScrollBar::handle:vertical:disabled {{ background: transparent; }}
             #bubbleUser {{
                 background-color: transparent; color: {text1};
-                border: 1px solid {border}; border-radius: {_T.R_WIN}px;
+                border: 1px solid {bubble_border}; border-radius: {_T.R_WIN}px;
                 padding: 8px 12px; font-size: {font_size}px;
             }}
             #bubbleAssistant {{
                 background-color: {bg2}; color: {text1};
-                border: 1px solid {border};
+                border: 1px solid {bubble_border};
                 border-radius: {_T.R_WIN}px; padding: 8px 12px;
                 font-size: {font_size}px;
             }}
@@ -1846,6 +1849,10 @@ class ChatWindow(QWidget):
         self._skill_label.setObjectName("skillLabel")
         self._skill_label.setStyleSheet(
             f"#skillLabel {{ color: {text2}; font-size: {_T.TYPE_CAPTION}px; background: transparent; }}")
+
+        # 已存在的思考框同步新主题虚线色（其 QSS 直接设在控件上，不随祖先刷新）
+        for _rb in self.findChildren(QFrame, "bubbleReasoning"):
+            _rb.setStyleSheet(self._reasoning_qss(t))
 
         # 侧栏背景亮度决定的条目文字色（供渲染委托的垃圾桶图标跟随）
         self._session_item_text_color = self._contrast_color(bg2)
@@ -2098,20 +2105,21 @@ class ChatWindow(QWidget):
     # 窗口拖动 / 边缘缩放
     # ------------------------------------------------------------------
     _EDGE_LEFT, _EDGE_RIGHT, _EDGE_TOP, _EDGE_BOTTOM = 1, 2, 4, 8
-    _RESIZE_BORDER = 15  # 边缘命中区域（像素，与翻译窗口一致）
+    _RESIZE_BORDER = 15  # 左/下边缘命中区域（像素，与翻译窗口一致）
+    _RESIZE_BORDER_TOP = 6  # 顶边收窄：避免吃掉标题栏拖拽区（用户反馈顶边太大）
+    _RESIZE_BORDER_RIGHT = 15  # 右边命中区：恢复最初宽度（用户反馈加宽后太宽）
 
     def _edge_at(self, pos) -> int:
         """返回鼠标位置命中的边缘位组合（可为角）"""
         r = self.rect()
-        b = self._RESIZE_BORDER
         edge = 0
-        if pos.x() <= r.left() + b:
+        if pos.x() <= r.left() + self._RESIZE_BORDER:
             edge |= self._EDGE_LEFT
-        elif pos.x() >= r.right() - b:
+        elif pos.x() >= r.right() - self._RESIZE_BORDER_RIGHT:
             edge |= self._EDGE_RIGHT
-        if pos.y() <= r.top() + b:
+        if pos.y() <= r.top() + self._RESIZE_BORDER_TOP:
             edge |= self._EDGE_TOP
-        elif pos.y() >= r.bottom() - b:
+        elif pos.y() >= r.bottom() - self._RESIZE_BORDER:
             edge |= self._EDGE_BOTTOM
         return edge
 
@@ -2134,6 +2142,25 @@ class ChatWindow(QWidget):
         w = self._content_frame.childAt(pos)
         while w is not None and w is not self._content_frame:
             if isinstance(w, (QAbstractScrollArea, QAbstractButton)):
+                return True
+            if isinstance(w, QLabel) and (
+                w.textInteractionFlags()
+                & Qt.TextInteractionFlag.TextSelectableByMouse
+            ):
+                return True
+            w = w.parentWidget()
+        return False
+
+    def _resize_blocked_child_at(self, pos) -> bool:
+        """边缘缩放的真正禁区：滚动条/按钮/可选文本。
+
+        滚动区视口（消息区/会话列表/输入框的 viewport）不算禁区——它们贴边，
+        若整体拒绝缩放会出现「悬停显示缩放光标但拖不动」的死区（用户反馈）。
+        视口边缘按下优先缩放；滚动条仍保留滚动、按钮保留点击、文本保留选择。
+        """
+        w = self._content_frame.childAt(pos)
+        while w is not None and w is not self._content_frame:
+            if isinstance(w, (QAbstractButton, QAbstractSlider)):
                 return True
             if isinstance(w, QLabel) and (
                 w.textInteractionFlags()
@@ -2271,7 +2298,8 @@ class ChatWindow(QWidget):
         # 不拦截的话边缘按下事件到不了窗口，缩放无法启动。
         # 输入框贴底边，必须纳入拦截，否则底边/底角选不中（用户反馈边缘难选）
         if (
-            (is_child or obj is self._input_edit
+            (is_child or obj is self._content_frame
+             or obj is self._input_edit
              or self._input_edit.isAncestorOf(obj))
             and not isinstance(obj, (QAbstractButton, QAbstractSlider))
             and event.type() == event.Type.MouseButtonPress
@@ -2279,7 +2307,7 @@ class ChatWindow(QWidget):
         ):
             pos = self.mapFromGlobal(obj.mapToGlobal(event.position().toPoint()))
             edge = self._edge_at(pos)
-            if edge and not self._is_maximized and not self._interactive_child_at(pos):
+            if edge and not self._is_maximized and not self._resize_blocked_child_at(pos):
                 self._resize_edge = edge
                 self._resize_start_pos = event.globalPosition().toPoint()
                 self._resize_start_geo = self.geometry()
@@ -2289,14 +2317,15 @@ class ChatWindow(QWidget):
 
         # 悬停同步缩放光标；边缘命中优先于控件自有光标（输入框贴底边也要
         # 显示缩放光标），离开边缘立即还原（行为同翻译窗口）
-        if (is_child or obj is self._input_edit
+        if (is_child or obj is self._content_frame
+                or obj is self._input_edit
                 or self._input_edit.isAncestorOf(obj)) \
                 and event.type() == event.Type.MouseMove \
                 and not self._resize_edge and not self._is_dragging:
             pos = self.mapFromGlobal(obj.mapToGlobal(event.position().toPoint()))
             edge = self._edge_at(pos)
             if edge and not self._is_maximized \
-                    and not isinstance(obj, QAbstractButton):
+                    and not self._resize_blocked_child_at(pos):
                 cursor = self._resize_cursor(edge)
                 self.setCursor(QCursor(cursor))
                 obj.setCursor(QCursor(cursor))
@@ -2580,7 +2609,8 @@ class ChatWindow(QWidget):
             finish()
             return
         fade_remove_row(self._session_list, row, finish,
-                        text_color=get_theme()['text_primary'])
+                        text_color=get_theme()['text_primary'],
+                        collapse=False)  # 只淡出不缩高度（用户反馈删除会「缩一下」）
 
     def _select_session(self, session_id: str):
         self._cancel_worker()
@@ -3166,10 +3196,23 @@ class ChatWindow(QWidget):
         self._render_messages(force_scroll=True)
         self._input_edit.setFocus()
 
+    def _reasoning_qss(self, th) -> str:
+        """思考框虚线边框 QSS（直接设在控件上：祖先 stylesheet 在滚动区深层
+        对容器控件不生效）。须带 #bubbleReasoning 选择器限定自身，否则无选择器
+        的声明会下发到所有子控件（内部文字也被加框，用户反馈「这啥虚线」）。
+        样式还原最初：圆角 + 通用 border 色虚线。"""
+        return (f"#bubbleReasoning {{ background: transparent; "
+                f"border: 1px dashed {th['border_color']}; "
+                f"border-radius: {_T.R_WIN}px; }}")
+
     def _make_reasoning_bubble(self, reasoning: str, usable: int, plain: bool = False) -> QWidget:
         """思考过程独立气泡：浅底 + 虚线边框，与正文气泡视觉区分"""
-        bubble = QWidget()
+        # QFrame（而非 plain QWidget）：原生支持 QSS 边框绘制
+        bubble = QFrame()
         bubble.setObjectName("bubbleReasoning")
+        bubble.setFrameShape(QFrame.Shape.NoFrame)
+        bubble.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        bubble.setStyleSheet(self._reasoning_qss(self._theme))
         bubble.setMaximumWidth(usable)
         bl = QVBoxLayout(bubble)
         # QWidget 容器的 QSS padding 不影响子控件布局，须用布局边距代替，

@@ -1518,8 +1518,10 @@ class ChatWindow(QWidget):
         # 显式 IBeam 文本光标（悬停逻辑不覆盖这里，防止被窗口边缘光标切换污染）
         self._input_edit.setCursor(Qt.CursorShape.IBeamCursor)
         self._input_edit.viewport().setCursor(Qt.CursorShape.IBeamCursor)
-        # 初始高度 96px（用户反馈 64 偏小）；发送图标悬浮覆盖右下角，不预留专属空间
+        # 初始高度 96px（用户反馈 64 偏小）；底部预留悬浮按钮带（图片左下/发送
+        # 右下），文字区止于按钮上方；左右不留整列空白（用户反馈左侧空一条浪费）
         self._input_edit.setFixedHeight(96)
+        self._input_edit.setViewportMargins(0, 0, 0, 36)
         self._input_edit.installEventFilter(self)
         # 粘贴图片 / 拖拽图片文件 → 进缩略图条（不插入富文本）
         self._input_edit.image_pasted.connect(self._attach_image)
@@ -1800,10 +1802,10 @@ class ChatWindow(QWidget):
             #chatInput {{
                 background: {bg2}; color: {text1};
                 border: 1px solid {border}; border-radius: {_T.R_WIN}px;
-                padding: 8px 40px; font-size: {font_size}px;
+                padding: 8px 12px; font-size: {font_size}px;
                 selection-background-color: {accent}; selection-color: {_T.contrast_text_on(accent)};
             }}
-            #chatInput:focus {{ border: 2px solid {text2}; padding: 8px 39px; }}
+            #chatInput:focus {{ border: 2px solid {text2}; padding: 8px 8px; }}
             #chatInput QScrollBar:vertical {{
                 background: transparent; width: 6px; margin: 2px;
             }}

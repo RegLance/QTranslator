@@ -1396,7 +1396,9 @@ class ChatWindow(QWidget):
         self._new_session_btn.setObjectName("newSessionBtn")
         self._new_session_btn.setMinimumHeight(36)
         self._new_session_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self._new_session_btn.clicked.connect(self._on_new_session)
+        # clicked 信号带 checked=False 参数，直连会把 select 覆盖成 False
+        # （新建后不切换、需手动点列表）→ 用 lambda 隔离信号参数
+        self._new_session_btn.clicked.connect(lambda: self._on_new_session())
         side.addWidget(self._new_session_btn)
 
         self._session_list = QListWidget()
@@ -1798,10 +1800,10 @@ class ChatWindow(QWidget):
             #chatInput {{
                 background: {bg2}; color: {text1};
                 border: 1px solid {border}; border-radius: {_T.R_WIN}px;
-                padding: 8px 12px; font-size: {font_size}px;
+                padding: 8px 40px; font-size: {font_size}px;
                 selection-background-color: {accent}; selection-color: {_T.contrast_text_on(accent)};
             }}
-            #chatInput:focus {{ border: 2px solid {text2}; padding: 8px 8px; }}
+            #chatInput:focus {{ border: 2px solid {text2}; padding: 8px 39px; }}
             #chatInput QScrollBar:vertical {{
                 background: transparent; width: 6px; margin: 2px;
             }}
@@ -3749,6 +3751,7 @@ class ChatWindow(QWidget):
              'content': build_content(m.get('content', ''), message_images(m))}
             for m in session.get('messages', [])
             if m.get('role') in ('user', 'assistant')
+            and not m.get('error')  # 失败提示不入模型上下文
             and (m.get('content') or message_images(m))
         ]
         summary = session.get('summary', '') or ""
@@ -4014,17 +4017,23 @@ class ChatWindow(QWidget):
         self._flush_timer.stop()
         self._stream_buffer = ""
         self._reasoning_buffer = ""
+        # 彻底结束本轮：清掉 worker 引用与流式残留，否则下一轮发送/渲染
+        # 仍挂在上一轮的 streaming 行上（模型恢复后也无法继续，须重启）
+        self._worker = None
         self._set_send_enabled(True)
-        if self._current_session_id:
-            # 清理本轮的空 assistant 占位，失败不残留空消息
-            self._store.remove_trailing_empty_assistant(self._current_session_id)
         msg = t('[请求失败] {0}', error)
         if getattr(self, '_last_request_had_images', False):
             hint = image_error_hint(error)
             if hint:
                 msg += '\n\n' + hint
+        if self._current_session_id:
+            # 清理本轮的空 assistant 占位；失败信息落库为普通消息（error 标记
+            # 不入模型上下文），静态渲染高度自适应、可回退、不挡下一轮
+            self._store.remove_trailing_empty_assistant(self._current_session_id)
+            self._store.append_message(self._current_session_id, 'assistant', msg,
+                                       error=True)
         self._stop_caret_breathe()
-        self._render_messages(streaming_extra=msg)
+        self._render_messages(force_scroll=True)
         # 失败提示条从 0 高度长入（120ms），不瞬间跳入打断阅读
         try:
             from .busy import grow_in

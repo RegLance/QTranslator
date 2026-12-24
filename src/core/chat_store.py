@@ -136,12 +136,15 @@ class ChatStore:
     # 消息管理
     # ------------------------------------------------------------------
     def append_message(self, session_id: str, role: str, content: str,
-                       images: Optional[List[str]] = None):
-        """追加消息；images 为已落盘附件的相对路径列表（仅用户消息会带）"""
+                       images: Optional[List[str]] = None, error: bool = False):
+        """追加消息；images 为已落盘附件的相对路径列表（仅用户消息会带）；
+        error=True 标记请求失败提示（渲染为普通消息，但不送入模型上下文）"""
         s = self.get_session(session_id)
         if not s:
             return
         msg: Dict[str, Any] = {'role': role, 'content': content}
+        if error:
+            msg['error'] = True
         imgs = [r for r in (images or []) if isinstance(r, str) and r]
         if imgs:
             msg['images'] = imgs

@@ -1011,6 +1011,9 @@ _deltas = []
 _prev = 0
 for _i in range(250):
     w._char_queue.extend('丝' * 4)
+    # 实现按真实经过时间累加（WM_TIMER 粒度补偿）：瞬时连调 dt≈0 会一字不发。
+    # 这里把上次发射时刻回拨 4ms，模拟 250Hz 节拍驱动时钟，锁意图不变。
+    w._char_last_t = time.monotonic() - 0.004
     w._flush_char()
     _cur = len(w._output_text.toPlainText())
     _deltas.append(_cur - _prev)

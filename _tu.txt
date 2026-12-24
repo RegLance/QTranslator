@@ -1,0 +1,154 @@
+配置目录: C:\Users\WRZ\AppData\Local\QTranslator
+配置文件: C:\Users\WRZ\AppData\Local\QTranslator\config.yaml
+PASS A1 animate_float reaches end  [n=18 last=1.0]
+PASS A2 finished fired once  [[1]]
+PASS A3 high frame count (>60fps target)  [frames=18]
+PASS A4 stop_driver tolerant
+PASS A9 animate_float fps >= 120  [245 fps median (TICK_MS=4), runs=[247, 245, 238]]
+PASS A10 timer resolution released at rest  [held=0]
+PASS A5 scrollbar alpha=1 unchanged
+PASS A6 scrollbar alpha=0.5 rgba
+PASS A7 _with_alpha hex  [rgba(51, 102, 153, 0.000)]
+PASS A8 _with_alpha passthrough
+[Startup] 模块导入总计: 824ms
+PASS B1 main re-export toast
+PASS B2 undo toast fade-in  [op=1.000]
+PASS B3 undo fires exactly once  [[1]]
+PASS B4 undo toast hidden after undo  [vis=False op=0.000]
+PASS B5 simple toast visible+opaque  [vis=True op=0.918]
+PASS C1 collect btn AnimatedButton
+PASS C2 copy btn AnimatedButton
+PASS C3 copy toast shown
+PASS C4 scrollbar fade interpolates  [mid=0.8573749999999999 samples=19]
+PASS C5 scrollbar fade ends at 0  [end=0.0]
+PASS C6 scrollbar fade back to 1
+PASS C7 height driver created
+PASS C8 height driver running (scrub mode)
+PASS C9 height driver stopped after finish
+[INFO] 翻译历史: 撤销恢复 2 条
+PASS D1 history restore count  [2/0]
+PASS D2 history newest first
+[INFO] 单词收藏: 撤销恢复 1 条
+PASS D3 vocab restore dedupe  [1/0]
+PASS D4 vocab order restored  [['apple']]
+PASS E1 row removed after fade  [count=2 done=[1]]
+PASS E2 remaining rows correct
+PASS E3 overlay hidden when non-empty
+PASS E4 overlay shown when empty
+PASS E5 search-empty variant
+PASS E6 missing row -> immediate done
+PASS F1 history empty overlay exists
+PASS F2 history count status  [共 100 条记录]
+PASS F3 vocab count label  [共 2 条记录]
+PASS F4 vocab empty overlay exists
+PASS F5 retranslate keeps count
+PASS G1 word popup entrance interpolates  [mid=0.286]
+PASS G2 word popup final opacity 0.95  [0.949]
+[UpdateChecker] 开始检查更新, 当前版本: 2.2.0, URL: https://api.github.com/repos/RegLance/QTranslator/releases/latest
+PASS G3 loading dots animate  [seen=['查询中.', '查询中..', '查询中...']]
+PASS G4 loading timer stopped on hide
+PASS G5 loading text reset  [查询中…]
+[UpdateChecker] 远程版本: 2.2.0, 比较结果: 0
+[UpdateChecker] 无新版本
+PASS G6 toolbar entrance interpolates  [mid=0.373]
+PASS G7 toolbar final opacity 1
+PASS G8 toolbar buttons animated
+PASS H1 reminder visible
+PASS H2 countdown running
+PASS H3 countdown decreases  [20000->19688]
+PASS H4 progress bar has width  [217]
+PASS H5 hover pauses countdown  [19688->19688]
+PASS H6 leave resumes countdown
+PASS H7 dismiss hides reminder
+PASS H8 opacity restored after dismiss
+PASS I1 send btn AnimatedButton
+PASS I2 reasoning block built
+PASS I3 collapse to 0  [0]
+PASS I4 collapse label  [展开]
+PASS I5 fit skipped while collapsed
+PASS I5b fit does not reopen
+PASS I6 expand restores height  [48 (was 48)]
+PASS I7 expand label  [收起]
+PASS I8 tool chip shown
+PASS I9 tool chip opaque
+PASS I10 tool chip hidden
+PASS I11 bubble entrance interpolates  [min=0]
+PASS I12 bubble unconstrained after entrance  [16777215]
+PASS J1 _speak_input_btn is AnimatedButton  [AnimatedButton]
+PASS J1 _speak_output_btn is AnimatedButton  [AnimatedButton]
+PASS J1 _screenshot_btn is AnimatedButton  [AnimatedButton]
+PASS J1 _history_output_btn is AnimatedButton  [AnimatedButton]
+PASS J2 press scales down  [scale=0.950]
+PASS J3 release bounces back  [scale=0.999]
+PASS J4 contrast mint_light  [#1a1a1a]
+PASS J4 contrast warm_orange  [#1a1a1a]
+PASS J4 contrast ocean_blue  [#ffffff]
+PASS J4 contrast rose_pink  [#ffffff]
+PASS J5 history selected uses contrast color
+PASS J6 history outline none
+PASS J7 history focus-rect proxy installed
+PASS J8 proxy draws nothing for focus rect  [dark=0]
+PASS J9 entrance frame count >=12 (120fps)  [frames=24]
+PASS J10 entrance alpha ramps 0.35->1  [first=89.25 last=255]
+PASS J11 entrance rises then settles  [y0=305.0 y1=300]
+PASS J12 entrance driver cleared
+PASS J13 reposition skips entrance  [frames=1]
+PASS J14 click frame count >=35 (120fps)  [frames=91]
+PASS J15 click fades to 0 then hides  [last_alpha=0.0 visible=False]
+PASS J16 click bounce peaks mid-way  [ymin=498 start=510 bounce=12]
+PASS J17 no resolution leak after button anims  [held=0]
+PASS K1 hovered+selected keeps accent bg  [bg=#007aff]
+PASS K2 hovered unselected uses hover bg  [bg=#e8e8e8]
+PASS L1 container is RoundedBoxFrame
+PASS L2 corner unpainted (rounded)  [#ff00ff]
+PASS L3 text edit transparent over corner  [#ff00ff]
+PASS L4 focus border = theme focus_ring  [#007aff]
+PASS L5 scrollbar track inset below radius  [gap=#ffffff track=#f0f0f0]
+PASS L6 no scrollbar poke at top-right corner  [#ff00ff]
+PASS L7 focus border exactly 1 device px, no fringe
+PASS L8 focus-customization removed
+PASS L9a first-run flag defaults False
+PASS L9b done -> no dialog
+配置已保存到: C:\Users\WRZ\AppData\Local\QTranslator\config.yaml
+[INFO] [FirstRun] 语言选择完成: en
+PASS L9c first-run pick applies language + marks done
+配置已保存到: C:\Users\WRZ\AppData\Local\QTranslator\config.yaml
+PASS L10a first-run dialog has zh/en buttons
+PASS L10b button click returns choice
+PASS Z1 no timer-resolution leak after all animations  [held=0]
+PASS M1 assistant stream row geometry entrance  [maxH=0]
+PASS M1b entrance releases height cap
+PASS M1c re-render does not re-grow
+PASS M2 meta selected left accent bar  [got=#ffffff want=#ffffff]
+PASS M2b two-line selected left accent bar  [got=#ffffff want=#ffffff]
+[Startup] 模块导入总计: 0ms
+PASS M3 accent swatch ring + check icon
+PASS M5 appearance has no theme swatch row (user removed)
+PASS N1 fn-btn recolor repaints parent +2px each frame (edge trail guard)  [seen=31]
+PASS N2 API-page check crossfade: 识图模型与翻译模型相同
+PASS N2 API-page check crossfade: 与翻译共用 API 配置
+PASS N3 streaming growth keeps last line visible after adjust  [bad=0]
+PASS N4a streaming render strips rewind buttons
+PASS N4b backfill restores every row
+PASS N4c backfill installs context menu
+PASS N5 delegate elides single-line only  [n=2]
+PASS N5b _one_line folds newlines
+PASS N6 busy dots width constant  [ws=[106, 106, 106, 106, 106, 106] w0=80]
+PASS N6b repeat cycle no growth  [w2=106 after=106]
+PASS N6c mcp label swap width constant  [259 vs 259]
+PASS N7a capped/fixed overflow follows to bottom  [bad=0]
+PASS N7c growth hidden-scrollbar no scroll (no jitter)  [jit=0]
+PASS N8 visible caret trails stream end  [pos=1440 end=1440]
+PASS N7b finish scrolls to bottom when capped  [val=233 max=233]
+PASS N9a custom stream caret removed
+PASS N9b native caret hidden during stream  [w=0]
+PASS N9c native caret restored after stream  [w=1]
+PASS N10 no forced repaint storm during stream  [calls=0]
+PASS N11a char tick 4ms (250Hz)  [4]
+PASS N11b per-frame granularity <=2  [max=2]
+PASS N11c rate ~300 chars/s  [total=300]
+PASS N11d manual path drains 3  [303]
+PASS N11e height cadence 8ms
+
+==== 139/139 PASS ====
+ALL_PASS

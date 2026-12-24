@@ -52,6 +52,12 @@ class ChatStore:
                     s for s in sessions
                     if isinstance(s, dict) and s.get('id') and isinstance(s.get('messages'), list)
                 ]
+                # 旧数据无手动排序字段：按更新时间倒序补 order，保证拖拽排序有基准
+                if any('order' not in s for s in self._sessions):
+                    for i, s in enumerate(sorted(
+                            self._sessions, key=lambda x: -x.get('updated_at', 0))):
+                        s.setdefault('order', i)
+                    self._save()
                 log_debug(f"已加载 {len(self._sessions)} 个对话会话: {self._path}")
         except Exception as e:
             log_error(f"加载对话会话失败: {e}")
@@ -70,9 +76,30 @@ class ChatStore:
     # 会话管理
     # ------------------------------------------------------------------
     def list_sessions(self) -> List[Dict[str, Any]]:
-        """按最近更新时间倒序返回会话摘要列表"""
-        ordered = sorted(self._sessions, key=lambda s: s.get('updated_at', 0), reverse=True)
+        """置顶优先，其余按手动 order（拖拽排序）；旧数据 order 已在加载时补齐"""
+        ordered = sorted(self._sessions,
+                         key=lambda s: (0 if s.get('pinned') else 1, s.get('order', 0)))
         return ordered
+
+    def set_session_pinned(self, session_id: str, pinned: bool):
+        """置顶/取消置顶；置顶时移到置顶组最前"""
+        s = self.get_session(session_id)
+        if not s:
+            return
+        s['pinned'] = bool(pinned)
+        if pinned:
+            pinned_orders = [x.get('order', 0) for x in self._sessions
+                             if x.get('pinned') and x is not s]
+            s['order'] = (min(pinned_orders) - 1) if pinned_orders else -1
+        self._save()
+
+    def reorder_sessions(self, ordered_ids: List[str]):
+        """按拖拽后的可见顺序重写 order（仅传入的 id，其余保持相对位置）"""
+        for i, sid in enumerate(ordered_ids):
+            s = self.get_session(sid)
+            if s is not None:
+                s['order'] = i
+        self._save()
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         for s in self._sessions:
@@ -82,12 +109,15 @@ class ChatStore:
 
     def create_session(self, title: str = "新对话", skill: str = "") -> Dict[str, Any]:
         """新建会话并置顶"""
+        orders = [s.get('order', 0) for s in self._sessions if not s.get('pinned')]
         session = {
             'id': _new_session_id(),
             'title': title or "新对话",
             'skill': skill or "",       # 该会话激活的 Skill 名称（可为空）
             'summary': "",              # 历史对话的滚动摘要（上下文压缩产物）
             'summary_count': 0,         # 已被摘要覆盖的消息条数
+            'pinned': False,            # 置顶标记
+            'order': (min(orders) - 1) if orders else 0,  # 手动排序：新会话在非置顶组最前
             'created_at': _now_ms(),
             'updated_at': _now_ms(),
             'messages': [],             # [{"role": "user"/"assistant", "content": str}]
@@ -142,7 +172,7 @@ class ChatStore:
         s = self.get_session(session_id)
         if not s:
             return
-        msg: Dict[str, Any] = {'role': role, 'content': content}
+        msg: Dict[str, Any] = {'role': role, 'content': content, 'ts': _now_ms()}
         if error:
             msg['error'] = True
         imgs = [r for r in (images or []) if isinstance(r, str) and r]
@@ -170,12 +200,14 @@ class ChatStore:
         else:
             msg = {'role': 'assistant', 'content': content}
             s['messages'].append(msg)
+        # 定稿时刻即该条消息的时间戳（消息流时间分隔用）
+        msg['ts'] = _now_ms()
         # 思考模型的思考过程随消息保存（仅展示用，不参与上下文）
         if reasoning:
             msg['reasoning'] = reasoning
         else:
             msg.pop('reasoning', None)
-        s['updated_at'] = _now_ms()
+        s['updated_at'] = msg['ts']
         self._save()
 
     def remove_trailing_empty_assistant(self, session_id: str):

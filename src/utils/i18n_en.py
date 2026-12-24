@@ -197,6 +197,12 @@ EN = {
     '政治简报': 'Political newsletter',
     '新名称:': 'New name:',
     '新对话': 'New chat',
+    '搜索会话': 'Search chats',
+    '置顶': 'Pin',
+    '取消置顶': 'Unpin',
+    '上下文 {0} / {1} · {2}%': 'Context {0} / {1} · {2}%',
+    '加载更早消息（{0}）': 'Load earlier messages ({0})',
+    '展开剩余 {0} 行代码': 'Expand remaining {0} lines of code',
     '新版本 {0} 可用，点击更新': 'Version {0} available — click to update',
     '无技能': 'No skills',
     '无法连接该 API：\n{0}\n\n对话将继续使用与翻译相同的模型配置。': "Cannot reach this API:\n{0}\n\nChat will keep using the translator's model settings.",
@@ -379,6 +385,17 @@ EN = {
     '💬 AI对话': '💬 AI Chat',
     '💭 思考过程': '💭 Reasoning',
     '正在思考…': 'Thinking…',
+    # P0 对话体验：停止生成 / 代码块复制 / 回到底部与自动跟随 / 时间分隔
+    '停止生成': 'Stop generating',
+    '复制代码': 'Copy code',
+    '代码已复制': 'Code copied',
+    '回到底部': 'Jump to bottom',
+    '回到最新消息': 'Back to the latest message',
+    '跟随': 'Follow',
+    '自动跟随滚动：开启时流式输出自动滚到底；关闭后可安静阅读，用「回到底部」浮标手动回到最新':
+        'Auto-scroll: when on, streaming output follows to the bottom; '
+        'when off, read undisturbed and use the "Jump to bottom" pill to return',
+    '昨天': 'Yesterday',
     '📝 总结': '📝 Summarize',
     '📝 词汇短文': '📝 Word Passage',
     # —— 反馈/空状态/撤销/思考折叠（动画与体验增强新增） ——

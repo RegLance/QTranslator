@@ -39,7 +39,7 @@ from PyQt6.QtWidgets import (
     QGraphicsDropShadowEffect, QScrollArea, QMenu, QWidget,
     QSpinBox, QKeySequenceEdit, QColorDialog, QSlider,
 )
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QPoint, QTimer, QPropertyAnimation, QRect, QByteArray, QEvent, QSize
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, QObject, QPoint, QTimer, QPropertyAnimation, QRect, QByteArray, QEvent, QSize, QMetaObject, pyqtSlot
 from PyQt6.QtGui import QColor, QCursor, QMouseEvent, QAction, QIcon, QPixmap, QPainter, QPen, QKeySequence, QPolygonF, QBrush
 from PyQt6.QtCore import QPointF
 from PyQt6.QtSvg import QSvgRenderer
@@ -4481,6 +4481,22 @@ class MainController(QObject):
         cursor_pos = QCursor.pos()
         mouse_pos = (cursor_pos.x(), cursor_pos.y())
 
+        # 取词链路全是阻塞等待：等修饰键释放 ≤0.8s + selection-hook ≤0.65s +
+        # 剪贴板 Ctrl+C 探测 ~0.15s。以前整段跑在 GUI 线程：流式期间按一次热键
+        # 就把事件循环卡死 ~1.5s（呼吸光标/长高/按钮全停），连按则反复卡死——
+        # 正是「生成到一半卡住、过几秒才恢复」的根因。现整体放工作线程，只把
+        # 展示结果 marshalled 回 GUI 线程。busy 闸防止取词重叠堆积。
+        if getattr(self, '_selection_capture_busy', False):
+            return
+        self._selection_capture_busy = True
+        threading.Thread(
+            target=self._selection_capture_worker, args=(mouse_pos,),
+            daemon=True, name='sel-capture',
+        ).start()
+
+    def _selection_capture_worker(self, mouse_pos):
+        """工作线程：阻塞取词（不碰任何 QWidget）。"""
+        text = ""
         try:
             import keyboard
             import pyperclip
@@ -4519,7 +4535,24 @@ class MainController(QObject):
                     )
                     or ""
                 ).strip()
+        except Exception as e:
+            log_error(f"选中翻译取词失败: {e}")
+            text = ""
+        self._selection_result = (mouse_pos, text)
+        try:
+            QMetaObject.invokeMethod(
+                self, "_apply_selection_result",
+                Qt.ConnectionType.QueuedConnection,
+            )
+        except Exception:
+            self._selection_capture_busy = False
 
+    @pyqtSlot()
+    def _apply_selection_result(self):
+        """GUI 线程：只做展示（hide/show/tray），不阻塞。"""
+        self._selection_capture_busy = False
+        mouse_pos, text = getattr(self, '_selection_result', (None, ""))
+        try:
             self._translate_button.hide()
             self._selection_toolbar.hide_toolbar()
 

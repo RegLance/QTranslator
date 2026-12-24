@@ -1291,6 +1291,12 @@ class ChatWindow(QWidget):
         # 气泡最大宽在渲染时按当时聊天区宽度定死，窗口变宽后防抖重排气泡
         self._last_render_width = 0
         self._relayout_timer = QTimer(self)
+        # 慢响应「正在进行」指示：发送后到首个 chunk 之间显示思考气泡
+        # （呼吸光标 + 正在思考… + 秒数），每秒刷一次秒数
+        self._pending_t0 = 0.0
+        self._pending_timer = QTimer(self)
+        self._pending_timer.setInterval(1000)
+        self._pending_timer.timeout.connect(self._tick_pending)
         self._relayout_timer.setSingleShot(True)
         self._relayout_timer.setInterval(200)
         self._relayout_timer.timeout.connect(self._relayout_on_resize)
@@ -1969,6 +1975,10 @@ class ChatWindow(QWidget):
         # 随后 resize 防抖再重排 → 首次进入消息区肉眼可见「调整一下」
         if self._current_session_id is None:
             self._ensure_session()
+        # 进入窗口时选中态同步：show 前布局宽度退化，选中条位置要在
+        # 布局定稿后（下一帧）再算一次，否则首进窗口条目无选中高亮
+        QTimer.singleShot(0, lambda: self._sync_session_selection_instant(
+            self._session_list.currentRow()))
         # 唤醒时刻短暂置前一次（统一策略：Win32 短暂 TOPMOST→NOTOPMOST 抢前台）
         try:
             from ..utils.window_front import bring_to_front_once
@@ -2535,7 +2545,17 @@ class ChatWindow(QWidget):
             item.setData(Qt.ItemDataRole.UserRole + 1, title)  # 完整标题（重命名预填用）
             self._session_list.addItem(item)
             if s['id'] == current_sid:
-                item.setSelected(True)
+                # clear() 会丢 currentRow：用 setCurrentItem 恢复，
+                # 否则发送/定稿重刷列表后选中条消失（看起来没焦点）。
+                # 重刷不是用户切换：屏蔽信号走瞬时同步，不启动滑条动画
+                self._session_list.blockSignals(True)
+                self._session_list.setCurrentItem(item)
+                self._session_list.blockSignals(False)
+        # 重刷后布局未定稿，visualItemRect 可能还是空：下一帧再同步一次
+        # 选中条位置，保证 accent 条落在正确行
+        self._sync_session_selection_instant(self._session_list.currentRow())
+        QTimer.singleShot(0, lambda: self._sync_session_selection_instant(
+            self._session_list.currentRow()))
 
     def _on_splitter_moved(self, pos, index):
         """拖动分割条调整侧栏宽度后，按新宽度重排会话条目的标题省略"""
@@ -2558,6 +2578,20 @@ class ChatWindow(QWidget):
         sid = item.data(Qt.ItemDataRole.UserRole)
         if sid and sid != self._current_session_id:
             self._select_session(sid)
+
+    def _sync_session_selection_instant(self, row):
+        """瞬时同步选中条（重刷列表/进窗口用）：不启动动画驱动，
+        避免静置期仍持有系统定时器精度（A10 口径）。"""
+        dlg = self._session_list.itemDelegate()
+        item = self._session_list.item(row) if row >= 0 else None
+        dlg._sel_row = row
+        if item is None:
+            dlg._sel_p = 0.0
+            dlg._bar_y = None
+        else:
+            dlg._sel_p = 1.0
+            dlg._bar_y = float(self._session_list.visualItemRect(item).top())
+        self._session_list.viewport().update()
 
     def _animate_session_selection(self, row):
         """选中行背景 120ms 淡入 + 左侧 accent 条 160ms 滑过去。"""
@@ -2626,10 +2660,15 @@ class ChatWindow(QWidget):
         session = self._store.get_session(session_id)
         skill_name = session.get('skill', '') if session else ''
         self._update_skill_button(skill_name)
-        # 同步列表选中态
+        # 同步列表选中态：必须 setCurrentItem（只 setSelected 不会改
+        # currentRow，委托的 accent 条/淡底靠 currentRowChanged 驱动，
+        # 于是新建/进入窗口时条目看起来「没焦点」）
         for i in range(self._session_list.count()):
             item = self._session_list.item(i)
-            item.setSelected(item.data(Qt.ItemDataRole.UserRole) == session_id)
+            if item.data(Qt.ItemDataRole.UserRole) == session_id:
+                self._session_list.setCurrentItem(item)
+                self._session_list.scrollToItem(item)
+                break
         self._render_messages()
 
     def _on_session_context_menu(self, pos):
@@ -2960,13 +2999,21 @@ class ChatWindow(QWidget):
                     rewind_index=_rw, images=message_images(m))
                 self._message_layout.addWidget(row)
 
-        if streaming_extra or streaming_reasoning:
+        # 慢响应指示：worker 在跑但还没有任何思考/正文 chunk 时，
+        # 显示「正在思考…」气泡（呼吸光标 + 秒数），不让界面看起来没反应
+        pending = (self._worker is not None and self._worker.isRunning()
+                   and not streaming_extra.strip()
+                   and not streaming_reasoning.strip())
+        if streaming_extra or streaming_reasoning or pending:
             # 光标紧跟末行文本（不独占一行）：定稿去掉光标时气泡高度不变
             # lstrip 与 _update_stream_display / 定稿对齐（见上）
-            _se = streaming_extra.lstrip()
-            _base = _format_content(_se) if _se else ""
-            self._stream_base_html = _base
-            content_html = _base + self._caret_span()
+            if pending:
+                content_html = self._pending_html()
+            else:
+                _se = streaming_extra.lstrip()
+                _base = _format_content(_se) if _se else ""
+                self._stream_base_html = _base
+                content_html = _base + self._caret_span()
             row, label = self._make_bubble(
                 'assistant', content_html, reasoning=streaming_reasoning,
                 html_ready=True, usable=usable, reasoning_plain=reasoning_plain)
@@ -2976,7 +3023,7 @@ class ChatWindow(QWidget):
             # 思考阶段只显示思考气泡：正文气泡在首个正文 chunk 到达前隐藏；
             # 无思考时保持可见（正文流式中 / 工具状态 / 失败信息）
             label.setVisible(bool(streaming_extra.strip())
-                             or not streaming_reasoning.strip())
+                             or not streaming_reasoning.strip() or pending)
             self._stream_label = label
             rlabel = row.findChild(QLabel, "reasoningContent")
             if rlabel is not None:
@@ -3587,6 +3634,8 @@ class ChatWindow(QWidget):
             return  # 拖动中跳过（singleShot 定时器随之停止），松手后补刷
         body = self._stream_buffer + body_extra
         need_reasoning = bool(self._reasoning_buffer.strip())
+        if body.strip() or need_reasoning:
+            self._pending_timer.stop()  # 首个 chunk 到达，等待指示退场
         has_reason_ui = self._stream_reason_label is not None
         if self._stream_label is not None and (not need_reasoning or has_reason_ui):
             # 只更新流式气泡，不重建全部消息（减少重绘与滚动跳动）
@@ -3645,6 +3694,23 @@ class ChatWindow(QWidget):
                 streaming_extra=body,
                 streaming_reasoning=self._reasoning_buffer.strip(),
                 reasoning_plain=True)
+
+    def _pending_html(self):
+        """等待首个 chunk 期间的思考气泡内容：灰字「正在思考…」+ 秒数 + 呼吸光标"""
+        th = get_theme()
+        secs = int(time.monotonic() - self._pending_t0) if self._pending_t0 else 0
+        txt = t('正在思考…') + (f' {secs}s' if secs >= 3 else '')
+        return (f'<span style="color:{th["text_secondary"]};">{txt}</span>'
+                + self._caret_span())
+
+    def _tick_pending(self):
+        """每秒刷新等待秒数；一旦有 chunk / 结束就停表"""
+        if (self._worker is None or not self._worker.isRunning()
+                or self._stream_buffer.strip() or self._reasoning_buffer.strip()):
+            self._pending_timer.stop()
+            return
+        if self._stream_label is not None:
+            self._stream_label.setText(self._pending_html())
 
     def _caret_span(self):
         col = QColor(get_theme()['accent_color'])
@@ -3809,6 +3875,8 @@ class ChatWindow(QWidget):
         self._reasoning_buffer = ""
         self._reason_follow = True
         self._main_follow = True
+        self._pending_t0 = time.monotonic()
+        self._pending_timer.start()
         self._set_send_enabled(False)
         # 不渲染 "…" 占位气泡：发送后先只显示用户消息，思考框随首个
         # 思考 chunk 出现，正文框随首个正文 chunk 出现
@@ -3973,6 +4041,7 @@ class ChatWindow(QWidget):
 
     def _on_finished(self, full_text: str, reasoning: str = ""):
         self._flush_timer.stop()
+        self._pending_timer.stop()
         self._hide_tool_status()
         _bar = self._message_scroll.verticalScrollBar()
         was_at_bottom = self._main_follow or _bar.value() >= _bar.maximum() - 30
@@ -4017,6 +4086,7 @@ class ChatWindow(QWidget):
 
     def _on_failed(self, error: str):
         self._flush_timer.stop()
+        self._pending_timer.stop()
         self._stream_buffer = ""
         self._reasoning_buffer = ""
         # 彻底结束本轮：清掉 worker 引用与流式残留，否则下一轮发送/渲染
@@ -4053,6 +4123,7 @@ class ChatWindow(QWidget):
         worker = self._worker
         self._worker = None
         self._flush_timer.stop()
+        self._pending_timer.stop()
         self._stop_caret_breathe()
         if worker and worker.isRunning():
             worker.cancel()

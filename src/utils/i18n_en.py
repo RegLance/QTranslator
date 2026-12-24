@@ -378,6 +378,7 @@ EN = {
     '👋 开始对话': '👋 Start a conversation',
     '💬 AI对话': '💬 AI Chat',
     '💭 思考过程': '💭 Reasoning',
+    '正在思考…': 'Thinking…',
     '📝 总结': '📝 Summarize',
     '📝 词汇短文': '📝 Word Passage',
     # —— 反馈/空状态/撤销/思考折叠（动画与体验增强新增） ——

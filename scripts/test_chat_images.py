@@ -313,6 +313,58 @@ check("I5 更新说明中英已加图片条目",
       and "AI Chat can send images" in str(EN.get(
           next(k for k in EN if k.startswith("v2.2.0")), "")))
 
+# ================= 13. 会话选中焦点 / 慢响应等待指示 =================
+win.show_window()
+pump(120)
+_sl = win._session_list
+_dlg = _sl.itemDelegate()
+check("N11a 进入窗口会话项有选中态", _sl.currentRow() >= 0
+      and getattr(_dlg, '_sel_row', None) == _sl.currentRow(),
+      f"cur={_sl.currentRow()} sel={getattr(_dlg, '_sel_row', None)}")
+win._on_new_session()
+pump(80)
+check("N11b 新建会话后选中落在新会话", _sl.currentRow() == 0
+      and getattr(_dlg, '_sel_row', None) == 0
+      and _sl.item(0).data(Qt.ItemDataRole.UserRole) == win._current_session_id)
+_cur_before = _sl.currentRow()
+win._reload_session_list()
+pump(80)
+check("N11c 重刷列表不丢选中", _sl.currentRow() == _cur_before
+      and getattr(_dlg, '_sel_row', None) == _cur_before)
+
+
+class _RunningWorker(FakeWorker):
+    def isRunning(self):
+        return True
+
+
+win._worker = _RunningWorker('s', '', [], '', 0, 'm', {}, 1000)
+win._pending_t0 = time.monotonic() - 5
+win._pending_timer.start()
+win._stream_buffer = ""
+win._reasoning_buffer = ""
+win._render_messages()
+pump(60)
+_lab = win._stream_label
+check("N12a 无 chunk 时显示正在思考+秒数", _lab is not None and _lab.isVisible()
+      and '正在思考' in _lab.text() and '5s' in _lab.text(),
+      _lab.text() if _lab else 'no label')
+win._stream_buffer = '你好'
+win._update_stream_display()
+pump(60)
+check("N12b 首个 chunk 后等待指示退场", not win._pending_timer.isActive()
+      and win._stream_label is not None
+      and '正在思考' not in win._stream_label.text())
+win._pending_timer.start()
+win._cancel_worker()
+check("N12c 取消/结束停等待表", not win._pending_timer.isActive())
+check("I6 正在思考文案有英文键", EN.get('正在思考…') == 'Thinking…')
+win._worker = None
+win._stream_buffer = ""
+win._reasoning_buffer = ""
+win._render_messages()
+pump(40)
+
 # ================= 汇总 =================
 win.close()
 pump(60)

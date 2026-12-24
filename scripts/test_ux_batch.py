@@ -797,10 +797,14 @@ cw._store.get_session = lambda sid: {'messages': [
     {'role': 'user', 'content': 'q2'}, {'role': 'assistant', 'content': 'a2'}]}
 cw._worker = _types.SimpleNamespace(isRunning=lambda: True)
 cw._render_messages()
-_rows = [w for w in (cw._message_layout.itemAt(i).widget()
-         for i in range(cw._message_layout.count())) if isinstance(w, _BR)]
+_rows_all = [w for w in (cw._message_layout.itemAt(i).widget()
+             for i in range(cw._message_layout.count())) if isinstance(w, _BR)]
+# 等待指示气泡（worker 运行且无 chunk）是额外的流式行，不参与回退按钮口径
+_rows = [r for r in _rows_all if r is not cw._stream_row]
 check("N4a streaming render strips rewind buttons",
-      len(_rows) == 4 and all(r._hover_btn is None for r in _rows))
+      len(_rows) == 4 and all(r._hover_btn is None for r in _rows)
+      and cw._stream_row is not None,
+      f'rows={len(_rows)} stream={cw._stream_row is not None}')
 cw._worker = None
 cw._backfill_rewind_buttons()
 check("N4b backfill restores every row",

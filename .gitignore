@@ -64,6 +64,9 @@ desktop.ini
 # 忽略会导致新克隆按文档走不通。只忽略临时产物。
 scripts/_trash/
 _cleanup_bak/
+# 助手/人工调试的临时探针与回归输出（曾误提交，bc30ff7）：一律不入库
+scripts/_probe_*.py
+/_t*.txt
 
 # ---------- 嵌入式 Node 运行时 ----------
 # node.exe（约 66MB）按项目决定保留在版本控制中：克隆后可直接打包出

@@ -887,6 +887,34 @@ win._store.delete_session("cachetest")
 win._store.delete_session("longtest")
 win._reload_session_list()
 
+# --- P 输入框随内容长高（默认高度只露一行、换行顶掉首行） ---
+win.show_window()
+pump(120)
+_ed = win._input_edit
+_ed.setPlainText("line1\nline2\nline3")
+pump(120)
+check("P1a 三行全露无滚动余量",
+      _ed.verticalScrollBar().maximum() == 0,
+      f'max={_ed.verticalScrollBar().maximum()} h={_ed.height()}')
+check("P1b 高度随内容增长", _ed.height() > 96, f'h={_ed.height()}')
+from PyQt6.QtCore import QPoint as _QP
+check("P1c 首行仍在可视区顶部",
+      _ed.cursorForPosition(_QP(6, 6)).blockNumber() == 0)
+_ed.clear()
+pump(120)
+check("P2 清空回落下限", _ed.height() == 96, f'h={_ed.height()}')
+win._input_floor_h = 200
+win._fit_input_height()
+pump(60)
+check("P3 拖拽下限不被自适应压回", _ed.height() == 200,
+      f'h={_ed.height()}')
+_ed.setPlainText("x\n" * 80)
+pump(120)
+check("P4 上限钳 420", _ed.height() == 420, f'h={_ed.height()}')
+win._input_floor_h = 96
+_ed.clear()
+pump(120)
+
 # ================= 汇总 =================
 win.close()
 pump(60)

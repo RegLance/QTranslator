@@ -1812,6 +1812,8 @@ class TranslatorWindow(QWidget):
         # show_window 内部已做「唤醒时刻短暂置前」（TOPMOST 一次后延时释放），
         # 不再受「始终置顶」设置影响——该设置现在只控制翻译窗口
         chat.show_window()
+        # 用户要求：跳去 AI 对话后翻译窗自己关掉（走 closeEvent 同款清理+隐藏）
+        self.close()
         # 兜底：按钮点击事件收尾（mouse release）会重新激活翻译窗口，
         # 等点击处理完再补一次置前
         def _raise_chat():

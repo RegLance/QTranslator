@@ -840,7 +840,10 @@ _img.fill(0)
 _p = _QP(_img)
 _lw.viewport().render(_p)
 _p.end()
-_QFM.elidedText = _orig_elide
+# 恢复用转发 lambda：直接赋回捕获的 sip 描述符会失去实例自动绑定（unbound
+# TypeError），del 又会连原方法一起删；lambda 显式收 self 再转调原方法最稳
+_QFM.elidedText = lambda fm_self, text, mode, width, *a: _orig_elide(
+    fm_self, text, mode, width, *a)
 check("N5 delegate elides single-line only",
       bool(_seen_txt) and all('\n' not in s for s in _seen_txt),
       f'n={len(_seen_txt)}')
@@ -1040,6 +1043,18 @@ w._char_queue.clear()
 w._output_text.clear()
 w._reset_window_height()
 pump(50)
+
+# N12 点 AI 按钮后翻译窗自关、对话窗接管
+from src.ui.chat_window import get_chat_window
+w.show()
+pump(60)
+w._on_ai_clicked()
+pump(120)
+_cw12 = get_chat_window()
+check("N12a 翻译窗已隐藏", not w.isVisible())
+check("N12b 对话窗可见", _cw12.isVisible())
+_cw12.close()
+pump(60)
 
 failed = [n for n, ok in RESULTS if not ok]
 print("\n==== %d/%d PASS ====" % (len(RESULTS) - len(failed), len(RESULTS)))

@@ -656,6 +656,16 @@ _gb_block = _ss.split('QGroupBox {', 1)[-1].split('}', 1)[0]
 check("L9 groupbox title font-family Microsoft YaHei",
       'Microsoft YaHei' in _gb_block)
 
+# L10 唤醒 AI 对话窗的快捷键设置行存在且可录（功能早已内置，锁防回归）
+check("L10a ai_chat hotkey row exists",
+      hasattr(dlg, '_ai_chat_hotkey_btn')
+      and hasattr(dlg, '_ai_chat_hotkey_clear_btn')
+      and dlg._ai_chat_hotkey_btn.parent() is not None)
+check("L10b ai_chat label bilingual",
+      dlg._ai_chat_hotkey_label.text().rstrip(':：') in ('AI 对话', 'AI Chat'))
+check("L10c ai_chat value from config",
+      dlg._ai_chat_hotkey_value == (dlg._config.get('hotkey.ai_chat', 'Ctrl+Shift+P') or ''))
+
 dlg.close()
 pump(50)
 

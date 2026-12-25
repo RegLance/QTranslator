@@ -1059,6 +1059,10 @@ class _InputResizeHandle(QFrame):
             delta = self._start_y - e.globalPosition().toPoint().y()
             new_h = max(self._MIN_H, min(self._start_h + delta, self._MAX_H))
             self._target.setFixedHeight(new_h)
+            # 拖拽高度记为自动长高的下限：内容自适应只往上顶，不压回用户拖的高度
+            w = self.parent()
+            if w is not None and hasattr(w, '_input_floor_h'):
+                w._input_floor_h = new_h
             e.accept()
             return
         super().mouseMoveEvent(e)
@@ -1667,6 +1671,11 @@ class ChatWindow(QWidget):
         self._input_edit.setFixedHeight(96)
         self._input_edit.setViewportMargins(0, 0, 0, 36)
         self._input_edit.installEventFilter(self)
+        # 输入框随内容长高（默认 96 只露一行、换行顶掉首行的问题）：
+        # 下限 = 默认 96 或用户拖拽高度，上限 = 拖拽条上限 420
+        self._input_floor_h = 96
+        self._input_edit.document().documentLayout().documentSizeChanged.connect(
+            self._fit_input_height)
         # 粘贴图片 / 拖拽图片文件 → 进缩略图条（不插入富文本）
         self._input_edit.image_pasted.connect(self._attach_image)
         self._input_edit.files_dropped.connect(self._attach_files)
@@ -1748,6 +1757,8 @@ class ChatWindow(QWidget):
         except ImportError:
             from src.ui.anim_clock import crossfade_repaint
         crossfade_repaint(self, self._apply_theme_impl)
+        # 字号/字体随主题变化后按新 fontMetrics 重算输入框高度
+        QTimer.singleShot(0, self._fit_input_height)
 
     def _apply_theme_impl(self):
         self._theme = get_theme(self._config.get('theme.popup_style', 'dark'))
@@ -2204,6 +2215,9 @@ class ChatWindow(QWidget):
         # 布局定稿后（下一帧）再算一次，否则首进窗口条目无选中高亮
         QTimer.singleShot(0, lambda: self._sync_session_selection_instant(
             self._session_list.currentRow()))
+        # 布局定稿后按真实 chrome 校正输入框高度（show 前 viewport 尺寸退化，
+        # 自适应量 chrome 会失真；可见后的首次 docSizeChanged 也可能早于布局）
+        QTimer.singleShot(0, self._fit_input_height)
         # 唤醒时刻短暂置前一次（统一策略：Win32 短暂 TOPMOST→NOTOPMOST 抢前台）
         try:
             from ..utils.window_front import bring_to_front_once
@@ -2323,6 +2337,8 @@ class ChatWindow(QWidget):
 
     def _relayout_on_resize(self):
         """窗口尺寸稳定后按新聊天区宽度重排气泡"""
+        # 宽度变化会改变输入框换行 → 先按新宽度重算输入框高度
+        self._fit_input_height()
         # 窗口 resize 会压缩/拉伸侧栏但不触发 splitterMoved，
         # 截断宽度需按新的列表宽度重算，否则窄窗下条目右侧被截
         sl_w = self._session_list.viewport().width()
@@ -2851,6 +2867,9 @@ class ChatWindow(QWidget):
         self._sync_session_selection_instant(self._session_list.currentRow())
         QTimer.singleShot(0, lambda: self._sync_session_selection_instant(
             self._session_list.currentRow()))
+        # 布局定稿后按真实 chrome 校正输入框高度（show 前 viewport 尺寸退化，
+        # 自适应量 chrome 会失真；可见后的首次 docSizeChanged 也可能早于布局）
+        QTimer.singleShot(0, self._fit_input_height)
 
     def _on_splitter_moved(self, pos, index):
         """拖动分割条调整侧栏宽度后，按新宽度重排会话条目的标题省略"""
@@ -4146,6 +4165,35 @@ class ChatWindow(QWidget):
             scroll.applyHeight(0)
             scroll.animateToHeight(target, interval_ms=_ANIM_TICK_MS)
             btn.setText(t('收起'))
+
+    def _fit_input_height(self):
+        """输入框高度 = max(内容所需, 下限)，夹在 64~420。
+
+        内容所需 = document 布局高 + 框 chrome（边框+padding+底部按钮预留），
+        保证已输入的每一行都露在可视区里（不靠滚动藏首行）；发送清空后
+        回落到下限（默认 96 或用户拖拽高度）。documentSizeChanged 覆盖
+        内容/宽度/字号三种触发源。"""
+        ed = getattr(self, '_input_edit', None)
+        if ed is None or not self.isVisible():
+            return
+        # 内容所需文本高 = 逐块 blockBoundingRect 求和 + 上下 documentMargin。
+        # 不用 document().size()：QPlainTextDocumentLayout 的 documentSize
+        # 在部分平台/首帧不刷新（offscreen 恒等于块数），会把所需高度算小。
+        lay = ed.document().documentLayout()
+        text_h = 0.0
+        blk = ed.document().firstBlock()
+        while blk.isValid():
+            text_h += lay.blockBoundingRect(blk).height()
+            blk = blk.next()
+        text_h += 2 * ed.document().documentMargin()
+        chrome = ed.height() - ed.viewport().height()
+        needed = int(text_h + 0.9999) + chrome
+        floor = getattr(self, '_input_floor_h', 96)
+        target = max(needed, floor)
+        target = max(_InputResizeHandle._MIN_H,
+                   min(target, _InputResizeHandle._MAX_H))
+        if ed.height() != target:
+            ed.setFixedHeight(target)
 
     def _scroll_to_bottom(self):
         # 滚动到底。不可 adjustSize：widgetResizable 下容器高度由滚动区管理，

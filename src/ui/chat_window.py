@@ -2457,6 +2457,15 @@ class ChatWindow(QWidget):
                 self.setCursor(self._resize_cursor(edge))
                 self.grabMouse()  # 拖出窗口外仍能收到移动与释放
             elif self._title_bar.geometry().contains(pos):
+                # 双击标题栏切换最大化：须先于原生 caption 拖拽拦截
+                # （模态移动循环会吞掉 Qt 双击事件）
+                try:
+                    from .win_snap import title_double_click
+                except ImportError:
+                    from src.ui.win_snap import title_double_click
+                if title_double_click(self, pos):
+                    self._toggle_maximize()
+                    return
                 # 交给 Windows 原生标题栏拖拽 → 贴边 Snap / Win11 布局可用
                 # （最大化时原生拖拽会自动还原并跟随）；失败回退手动拖拽
                 try:

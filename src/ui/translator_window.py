@@ -3812,6 +3812,15 @@ class TranslatorWindow(QWidget):
             else:
                 # 不是边缘区域，检测标题栏拖动
                 if self._title_bar_rect_in_window().contains(pos) and not self._is_over_title_bar_buttons(pos):
+                    # 双击标题栏切换最大化：须先于原生 caption 拖拽拦截
+                    # （模态移动循环会吞掉 Qt 双击事件）
+                    try:
+                        from .win_snap import title_double_click
+                    except ImportError:
+                        from src.ui.win_snap import title_double_click
+                    if title_double_click(self, pos):
+                        self._on_maximize()
+                        return
                     # 交给 Windows 原生标题栏拖拽 → 贴边 Snap / Win11 布局可用；
                     # 失败（非 win32 等）回退手动拖拽
                     try:

@@ -1056,6 +1056,48 @@ check("N12b 对话窗可见", _cw12.isVisible())
 _cw12.close()
 pump(60)
 
+# N13 双击标题栏最大化/还原（原生 caption 拖拽模态循环吞双击的修复）
+import src.ui.win_snap as _ws13
+from PyQt6.QtCore import QEvent as _QE13, QPointF as _QPF13
+from PyQt6.QtGui import QMouseEvent as _QME13
+_orig_cap13 = _ws13.start_caption_drag
+_ws13.start_caption_drag = lambda w: False  # offscreen 不走原生模态拖拽
+
+
+def _press13(win, x, y):
+    for _typ, _btns in ((_QE13.Type.MouseButtonPress, Qt.MouseButton.LeftButton),
+                        (_QE13.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+        QApplication.sendEvent(win, _QME13(
+            _typ, _QPF13(x, y), _QPF13(x, y),
+            Qt.MouseButton.LeftButton, _btns, Qt.KeyboardModifier.NoModifier))
+    pump(20)
+
+
+w.show()
+pump(60)
+_tb13 = w._title_bar.geometry()
+_tx13, _ty13 = _tb13.x() + 60, _tb13.y() + _tb13.height() // 2
+_press13(w, _tx13, _ty13)
+_press13(w, _tx13, _ty13)
+check("N13a 翻译窗双击最大化", w._is_maximized)
+_press13(w, _tx13, _ty13)
+_press13(w, _tx13, _ty13)
+check("N13b 翻译窗双击还原", not w._is_maximized)
+_cw13 = get_chat_window()
+_cw13.show()
+pump(60)
+_cb13 = _cw13._title_bar.geometry()
+_cx13, _cy13 = _cb13.x() + 60, _cb13.y() + _cb13.height() // 2
+_press13(_cw13, _cx13, _cy13)
+_press13(_cw13, _cx13, _cy13)
+check("N13c 对话窗双击最大化", _cw13._is_maximized)
+_press13(_cw13, _cx13, _cy13)
+_press13(_cw13, _cx13, _cy13)
+check("N13d 对话窗双击还原", not _cw13._is_maximized)
+_ws13.start_caption_drag = _orig_cap13
+_cw13.close()
+pump(60)
+
 failed = [n for n, ok in RESULTS if not ok]
 print("\n==== %d/%d PASS ====" % (len(RESULTS) - len(failed), len(RESULTS)))
 if failed:

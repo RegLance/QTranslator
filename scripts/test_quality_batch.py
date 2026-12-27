@@ -148,13 +148,45 @@ check('Q7e 主题切换自动重贴', 'theme_changed.connect(self.refresh_theme)
 chat = src_text('ui/chat_window.py')
 tree = ast.parse(chat)
 fn = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
-check('Q9a range  handler 走 eased', '_follow_main_eased' in ast.dump(fn['_on_main_range_changed'])
+check('Q9a 流式追底同帧贴底/思考eased', 'setValue' in ast.dump(fn['_on_main_range_changed'])
       and '_follow_reason_eased' in ast.dump(fn['_on_reason_range_changed']))
 check('Q9b 追底中间值不算用户意图', '_main_auto_scrolling' in ast.dump(fn['_on_main_scroll_moved'])
       and '_reason_auto_scrolling' in ast.dump(fn['_on_reason_scroll_moved']))
 check('Q9c 滚轮让权', '_cancel_main_follow_anim' in ast.dump(fn['eventFilter'])
       and '_cancel_reason_follow_anim' in ast.dump(fn['eventFilter']))
 check('Q9d 思考框硬约束未破坏', '_animate_grow' in chat)
+# 生成期思考框内部滚动条不跳动：小增量同帧贴底 + 清 eased，防 setRange
+# 触发的 eased 与 setValue 互相覆盖「贴底→拉回」振荡
+check('Q9e 思考追底小增量同帧贴底', '<= 120' in chat
+      and '_cancel_reason_follow_anim' in ast.dump(fn['_on_reason_range_changed'])
+      and 'setValue' in ast.dump(fn['_on_reason_range_changed']))
+check('Q9f 同帧贴底后清 eased 驱动',
+      '_cancel_reason_follow_anim' in ast.dump(fn['_update_stream_display']))
+# 收起＝瞬时落位（无高度动画）+ settle 后单次补底：长富文本每帧重绘 ~12ms，
+# 高度动画仅 ~20 帧、数百像素收起每帧跳 15~25px=实机抖；任何滚动补偿/容器定高/
+# 冻结历史都消不掉该渲染成本阶梯 → 瞬时一次落位无逐帧抖。展开仍动画。
+check('Q9g 收起瞬时落位+settle补底',
+      '_lockstep' not in ast.dump(fn['_toggle_reasoning_collapse'])
+      and 'scroll.applyHeight(target)' in chat
+      and '_settle_collapse' in chat)
+# 思考先行流式行不做 grow_in 入场：其 maximumHeight 缓动与思考框逐行长高+占位
+# 冲突，解除瞬间跳到真实高=思考框刚出来抖一下
+check('Q9i 思考行免入场动画', 'not streaming_reasoning' in chat
+      and 'grow_in(row)' in chat)
+# 思考增长占位补偿已弃用：框高/占位高布局 settle 不同步→行高瞬时回落±一行→主滚动抖
+check('Q9j 思考增长无占位补偿', '_ReserveWidget(self._stream_reason_scroll' not in chat)
+# 用户气泡宽度：QSS 字体族与度量字体一致 + 落布局后按自身关换行 sizeHint 精修，
+# 防 idealWidth/字体不符 → 气泡过窄逐字换行
+check('Q9k 用户气泡单行宽精修', "_refit_user_bubble" in chat
+      and "font-family: 'Microsoft YaHei'" in chat)
+# 末行贴底双保险：rangeChanged 对非流式长高一律补偿（不再限定稿后 1s
+# settle 窗口——窗口外的晚 settle/贴底缩窗/缓存恢复晚布局曾留永久缺口），
+# 且同帧刷新边缘遮罩（遮罩曾不在 rangeChanged 更新而常亮染半透明末行）；
+# 无 range 变化的缺口仍由守卫周期核对（deadline+tick）
+check('Q9h 定稿贴底补偿+遮罩同步', '_update_edge_fades' in ast.dump(fn['_on_main_range_changed'])
+      and '_arm_finish_settle' in ast.dump(fn['_on_finished'])
+      and '_finish_settle_deadline' in ast.dump(fn['_arm_finish_settle'])
+      and '_finish_settle_tick' in ast.dump(fn['_arm_finish_settle']))
 
 # -- 10 图标微反馈 -------------------------------------------------------
 from src.ui.icon_flash import flash_icon

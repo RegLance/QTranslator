@@ -1,0 +1,227 @@
+����Ŀ¼: C:\Users\WRZ\AppData\Local\QTranslator
+�����ļ�: C:\Users\WRZ\AppData\Local\QTranslator\config.yaml
+[INFO] �½��Ի��Ự: 3c98300307644f2f
+[INFO] �Ի��ѻ���: 3c98300307644f2f, ���� 1 ����Ϣ
+[INFO] ɾ���Ի��Ự: 3c98300307644f2f
+[INFO] �½��Ի��Ự: c9315b5fd25c4333
+[Startup] ģ�鵼���ܼ�: 566ms
+[INFO] �½��Ի��Ự: d3727301a20f4f88
+�����ѱ��浽: C:\Users\WRZ\AppData\Local\QTranslator\config.yaml
+�����ѱ��浽: C:\Users\WRZ\AppData\Local\QTranslator\config.yaml
+[INFO] �½��Ի��Ự: f4d510da03224f8f
+[INFO] �½��Ի��Ự: 8d1aeaa00b444481
+[INFO] �½��Ի��Ự: 4e1c40606595400d
+[INFO] �½��Ի��Ự: 98a5276efea1480e
+[INFO] �½��Ի��Ự: 8e16a82c4b2542a4
+[INFO] �½��Ի��Ự: 7430d36caba94960
+[INFO] �½��Ի��Ự: d4add7dc4e3848ef
+[INFO] �½��Ի��Ự: 8f5e4459255b4f54
+[INFO] �½��Ի��Ự: a478d764b8164390
+[INFO] ɾ���Ի��Ự: pintest
+[INFO] ɾ���Ի��Ự: bigtest
+[INFO] ɾ���Ի��Ự: cachetest
+[INFO] ɾ���Ի��Ự: longtest
+PASS N1 超大图压缩到最长边上限  [1568x784]
+PASS N2 不透明图走 JPEG  [.jpg]
+PASS N3 透明图走 PNG  [.png]
+PASS N4 空图返回 None
+PASS S1 附件落盘返回相对路径  [chat_images/77dc1c346bb84bfd9c5eb0a08eb14b48.jpg]
+PASS S2 读回图片有效
+PASS S3 data URL 前缀正确  [data:image/jpeg;base64,/9j/4AAQS]
+PASS S4 越界路径被拒绝
+PASS S5 不存在的附件返回 None
+PASS C1 无图返回纯字符串
+PASS C2 有图返回 parts
+PASS C3 纯图片消息只有 image_url
+PASS C4 附件丢失时退回文本
+PASS C5 content_text 只取文本段
+PASS C6 图片计数
+PASS T1 图片按固定成本估算  [1029]
+PASS T2 API 预算不被 base64 撑爆  [1033]
+PASS T3 has_images_in 识别带图历史
+PASS E1 图片类错误给排查建议
+PASS E2 普通错误不加图片提示
+PASS D1 图片路径随消息持久化
+PASS D2 纯图片消息标题用 [图片]  [[图片]]
+PASS D3 纯图片消息不被上下文过滤掉
+PASS D4 回退清理被丢弃消息的图片
+PASS D5 清空上下文清理图片
+PASS D6 删除会话清理图片
+PASS W1 输入框支持图片粘贴/拖拽
+PASS W2 附件条初始隐藏
+PASS W3 附件按钮存在
+PASS W4 Ctrl+V 图片进附件条
+PASS W5 粘贴图片不插入富文本
+PASS W6 图片文件可被接受
+PASS W7 拖拽图片文件进附件条
+PASS W8 附件数量上限  [6]
+PASS W9 单张移除
+PASS W10 清空附件条
+PASS W11 切会话丢弃未发送附件
+PASS F1 纯图片可发送
+PASS F2 发送后附件条清空
+PASS F3 历史组装为多模态 parts
+PASS F4 图片文件已落盘
+PASS F5 用户气泡渲染图片缩略图  [1]
+PASS F6 助手回复正常落库
+PASS R1 带图请求仍走对话配置模型  [deepseek-v4-flash]
+PASS R2 不借用识图 base_url
+PASS R3 路由开关配置已下线
+PASS R4 无 _resolve_vision_api 残留
+PASS R5 报错提示指向对话模型而非识图配置
+PASS M1 摘要请求不含 base64  [31]
+PASS M2 摘要用 [图片 N 张] 标记
+PASS M3 摘要正常返回
+PASS M4 切分预算按图片固定成本
+PASS P1 设置页无识图路由勾选
+PASS P2 设置保存/读取无路由键残留
+PASS I1 chat_images 文案全有英文键  [[]]
+PASS I2 对话窗新增文案有英文键  [[]]
+PASS I3 帮助中文已写发图片
+PASS I4 帮助英文 giant key 已同步
+PASS I5 更新说明中英已加图片条目
+PASS N11a 进入窗口会话项有选中态  [cur=0 sel=0]
+PASS N11b 新建会话后选中落在新会话
+PASS N11c 重刷列表不丢选中
+PASS N12a 无 chunk 时显示正在思考+秒数  [<span style="color:#666666;">正在思考… 5s</span><span style="color:rgba(0,122,255,0.90);">▍</span>]
+PASS N12b 首个 chunk 后等待指示退场
+PASS N12c 取消/结束停等待表
+PASS I6 正在思考文案有英文键
+PASS N13a 生成期发送键变停止且可点
+PASS N13b 停止保留已生成部分  [last='部分回答']
+PASS N13c 输入框 Esc 停止生成
+PASS N14a 代码块带复制锚点
+PASS N14b 流式期不留死链接
+PASS N14c 点击锚点复制代码本体  ['print(1)']
+PASS N15-pre 长对话可滚动  [max=1987]
+PASS N15a 离开底部显示回底浮标
+PASS N15b 点击浮标平滑回底并隐藏  [val=1976 max=1976]
+PASS N15c 跟随开关持久化
+PASS N15d 关闭跟随后内容长高不滚  [v0=0 now=0]
+PASS N15e 开启跟随恢复追底
+PASS N16a 首条/间隔>1h 插时间分隔  [seps=2]
+PASS N16b 同日近邻不插分隔
+PASS N16c 无 ts 旧消息不插分隔
+PASS I7 P0 新文案英文键齐全
+PASS N17a 切走不取消worker
+PASS N17b 切走清空当前流缓冲
+PASS N17c 后台chunk累积到原会话  ['前半后半']
+PASS N17d 切回接管worker继续
+PASS N17e 切回仍生成态
+PASS N17f 完成定稿到原会话  ['前半后半完整']
+PASS N17g 完成后清理bg恢复空闲
+PASS N18a 追底动画启动
+PASS N18b 重建即取消追底动画
+PASS N22a 流式思考框已建
+PASS N22b 贴底后无 eased 拉回  [pullbacks=0]
+PASS N22c 小增量不起 eased 驱动  [active=0]
+PASS N22d 末帧贴底  [414/414]
+PASS N23a 定稿后贴底无缺口  [376/376]
+PASS N23b 定稿开 settle 窗口
+PASS N24d 收起瞬时落位(无高度动画)  [h=48 fit=48]
+PASS N24a 收起全程贴底缺口≤2  [maxgap=0]
+PASS N24b 收起末态贴底
+PASS N24c 收起 value 单调不回升  [frames=40]
+PASS N24e 阅读中收起不跳底  [val=138 max=420 expect~138]
+PASS N25a 首现后主值无回落  [after=1076 vals=[1090, 1106, 1106, 1122, 1140, 1140, 1140, 1140]]
+PASS N25b 增长期行高单调无回落  [rowh=[92, 108, 108, 124, 142, 142, 142, 142]]
+PASS N26a 三条用户气泡都在  [3]
+PASS N26b 短消息均单行(高≤40)  [[34, 34, 34]]
+PASS N26c 宽度足够容纳单行  [[132, 87, 72]]
+PASS N27 助手抬头无蓝色AI头像
+PASS N19a 复制代码写入剪贴板
+PASS N19b 复制成功Toast可见
+PASS N19c 主滚动条加宽到12  [12]
+PASS N20a 气泡label不拿焦点(无虚线框)
+PASS N20b 点击后清除选中高亮
+PASS N20c 主滚动条圆角轨道+把手
+PASS N21a 锚点就地变已复制+绿  [<a href="copycode:z" style="color:#1a7f37;">代码已复制 ✓</a>]
+PASS N21b 1.2s后还原原文  [<a href="copycode:z" style="color:#007AFF;">复制代码</a>]
+PASS O1a 新会话在非置顶组最前
+PASS O1b 置顶排第一
+PASS O1c 拖拽顺序持久化
+PASS O2a 搜索过滤生效
+PASS O2b 过滤态禁用拖拽
+PASS O2c 清空恢复全量+可拖拽
+PASS O3a 高亮切换同步右侧
+PASS O4a 用量标签有内容  [上下文 34 / 65.5k · 0%]
+PASS O5a 置顶排第一
+PASS O5b 置顶不可拖出置顶组
+PASS O5c 非置顶不可拖入置顶组
+PASS O6a 首屏限流不建全量气泡  [63]
+PASS O6b 有加载更早按钮
+PASS O6c 加载更早扩大窗口  [120]
+PASS O7a 思考首屏只布局预览
+PASS O7b 展开加载全文
+PASS O7c 代码折叠按钮存在
+PASS O7d 展开后含末行代码
+PASS O8a 长输入出现滚动条
+PASS O8b 发送图标在滚动条左侧  [btn_right=724 sb_x=728]
+PASS O8c 收回后图标回右下角  [sb_vis=False btn_x=470 expect=470]
+PASS O9a 思考框滚动条可见
+PASS O9b 右 gutter 恒定预留
+PASS O10-pre 长会话可滚动
+PASS O10a 跟随追底滞后不显浮标
+PASS O10b 用户上滚显浮标
+PASS O10c 关跟随离底显浮标
+PASS O12a 第二行仅时间无 ID
+PASS O12b tooltip 为标题无 ID
+PASS O11a 上半命中 rename
+PASS O11b 下半命中 delete
+PASS O11c 命中分界在图标间隙内
+PASS O11c 行内编辑框出现
+PASS O11d 提交生效
+PASS O13a 离底40不显浮标
+PASS O13b 离底100显浮标
+PASS O14a 编辑框在行内且获焦
+PASS O14b 失焦后编辑框移除
+PASS O14c 标题未变
+PASS O14d 失焦提交改过的内容
+PASS O15a 首屏60条
+PASS O15b 有加载更早按钮
+PASS O15c 加载更早后120条（缓存不吞重建）  [count=120]
+PASS O15d 切回重置首屏60条
+PASS O16a 后开编辑框存活
+PASS O16b 后框失焦提交生效
+PASS O16c 前框标题未被误改
+PASS O17-pre 可滚动
+PASS O17a 切回恢复原阅读位置
+PASS O18-pre 有展开按钮
+PASS O18a 展开按钮按新主题重样式
+PASS P1a 三行全露无滚动余量  [max=0 h=122]
+PASS P1b 高度随内容增长  [h=122]
+PASS P1c 首行仍在可视区顶部
+PASS P2 清空回落下限  [h=96]
+PASS P3 拖拽下限不被自适应压回  [h=200]
+PASS P4 上限钳 420  [h=420]
+PASS Q1a 抬头含语言名与复制锚点
+PASS Q1b 抬头两格（左三点+语言 / 右复制）
+PASS Q1c 流式期无死链接但保留语言名
+PASS Q1d 流式↔定稿抬头等高（不跳一下）  [52 vs 52]
+PASS Q1e 代码体装单格表格取内边距（富文本不认 pre padding）
+PASS Q1h 长代码行仍折行不溢出（表格不撑破气泡）  [h=150 minW=560]
+PASS Q1f 无语言标记时用「代码」兜底
+PASS Q1i 抬头条不做高（≤28px，三点走 caption 字号）  [h=22]
+PASS Q1g 新文案英文键齐全
+PASS Q2a 段落有段后距
+PASS Q2b 标题字号取自七档刻度
+PASS Q2c 列表项有项距
+PASS Q2d 表头淡底加粗
+PASS Q2e 思考框逐行忠实（不段落化）
+PASS Q3a 光晕鼠标穿透不挡输入
+PASS Q3b 未聚焦时无光晕  [alpha=0.0][INFO] �½��Ի��Ự: 3a960b77687842b7
+[INFO] ɾ���Ի��Ự: 3a960b77687842b7
+
+PASS Q3c 聚焦淡入到满  [alpha=1.0]
+PASS Q3d 光晕与输入框同几何
+PASS Q3e 发送/图片按钮压在光晕之上
+PASS Q3f 失焦淡出收起  [alpha=0.0]
+PASS Q4-pre 长会话可滚动
+PASS Q4a 上滚显浮标并启动入场动画
+PASS Q4b 入场结束驱动归位
+PASS Q4c 离底期间来新消息点亮未读圆点
+PASS Q4d 点击平滑回底  [val=1346 max=1346]
+PASS Q4e 回底后未读清零、浮标收起
+
+==== 199/199 PASS ====
+ALL_PASS

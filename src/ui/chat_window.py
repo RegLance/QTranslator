@@ -151,14 +151,31 @@ def _inline_md(text: str) -> str:
 
 
 def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
-    """块级 Markdown：标题/列表/引用/表格/分隔线，其余按段落（行间 <br>）"""
+    """块级 Markdown：标题/列表/引用/表格/分隔线，其余按段落。
+    F 排版精修：标题按七档字号刻度分级 + 上下留白、段落间段后距、列表项
+    间距、引用缩进灰字、表头淡底加粗——配色全走 get_theme()（7 主题自适应）。
+    keep_blanks=True（思考框）保持逐行 <br> 与忠实空行，不做段落化，
+    确保流式纯文本 ↔ 定稿富文本逐行一致、切换不跳变。"""
+    _th = get_theme()
+    _c1 = _th['text_primary']
+    _c2 = _th['text_secondary']
+    _bd = _th['border_color']
+    _bg2 = _th['bg_secondary']
+    # 标题分级（_RE_HEADING 只认 1~4 级）：字号取自七档刻度，不写裸数字
+    _h_px = {1: _T.TYPE_DISPLAY, 2: _T.TYPE_SUBHEAD,
+             3: _T.TYPE_HEAD, 4: _T.TYPE_TITLE}
     parts: List[str] = []
     para: List[str] = []
     list_tag = ''
 
     def flush_para():
         if para:
-            parts.append('<br>'.join(para))
+            if keep_blanks:
+                parts.append('<br>'.join(para))
+            else:
+                # 段落化 + 段后距：取代裸 <br> 拼接的「行行紧贴」
+                parts.append('<p style="margin:0 0 8px 0;">'
+                             + '<br>'.join(para) + '</p>')
             para.clear()
 
     def close_list():
@@ -187,7 +204,9 @@ def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
                 parts.append('<br>' * (j - i + (1 if _middle else 0)))
                 i = j
             else:
-                parts.append('<br>')
+                if keep_blanks:
+                    parts.append('<br>')
+                # 段落化后段距由 <p> 段后距承担，空行不再补 <br>（否则双倍距）
                 i += 1
             continue
 
@@ -196,14 +215,17 @@ def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
             flush_para()
             close_list()
             lv = len(m.group(1))
-            parts.append(f'<h{lv}>{_inline_md(html.escape(m.group(2)))}</h{lv}>')
+            parts.append(
+                f'<h{lv} style="margin:12px 0 6px 0;font-size:{_h_px[lv]}px;'
+                f'font-weight:600;color:{_c1};">'
+                f'{_inline_md(html.escape(m.group(2)))}</h{lv}>')
             i += 1
             continue
 
         if _RE_HR.match(stripped):
             flush_para()
             close_list()
-            parts.append('<hr>')
+            parts.append(f'<hr style="color:{_bd};">')
             i += 1
             continue
 
@@ -211,7 +233,9 @@ def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
         if m:
             flush_para()
             close_list()
-            parts.append(f'<blockquote>{_inline_md(html.escape(m.group(1)))}</blockquote>')
+            parts.append(
+                f'<blockquote style="margin:6px 0 8px 12px;color:{_c2};">'
+                f'{_inline_md(html.escape(m.group(1)))}</blockquote>')
             i += 1
             continue
 
@@ -224,15 +248,22 @@ def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
             while i < len(lines) and lines[i].strip().startswith('|'):
                 rows.append(lines[i].strip())
                 i += 1
-            tbl = ['<table border="1" cellspacing="0" cellpadding="4">']
+            tbl = ['<table border="1" cellspacing="0" cellpadding="6" '
+                   'style="margin:6px 0;">']
             for r_i, r in enumerate(rows):
                 cells = [c.strip() for c in r.strip('|').split('|')]
                 if all(_RE_TABLE_SEP_CELL.match(c) for c in cells if c):
                     continue
-                tag = 'th' if r_i == 0 else 'td'
-                tbl.append('<tr>' + ''.join(
-                    f'<{tag}>{_inline_md(html.escape(c))}</{tag}>' for c in cells
-                ) + '</tr>')
+                if r_i == 0:
+                    # 表头淡底加粗，与数据行拉开层次（F 排版）
+                    tbl.append('<tr>' + ''.join(
+                        f'<th bgcolor="{_bd}" style="font-weight:600;">'
+                        f'{_inline_md(html.escape(c))}</th>' for c in cells
+                    ) + '</tr>')
+                else:
+                    tbl.append('<tr>' + ''.join(
+                        f'<td>{_inline_md(html.escape(c))}</td>' for c in cells
+                    ) + '</tr>')
             tbl.append('</table>')
             parts.append(''.join(tbl))
             continue
@@ -242,9 +273,10 @@ def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
             flush_para()
             if list_tag != 'ul':
                 close_list()
-                parts.append('<ul>')
+                parts.append('<ul style="margin:4px 0 8px 0;">')
                 list_tag = 'ul'
-            parts.append(f'<li>{_inline_md(html.escape(m.group(1)))}</li>')
+            parts.append(f'<li style="margin:0 0 4px 0;">'
+                         f'{_inline_md(html.escape(m.group(1)))}</li>')
             i += 1
             continue
 
@@ -253,9 +285,10 @@ def _blocks_to_html(text: str, keep_blanks: bool = False) -> str:
             flush_para()
             if list_tag != 'ol':
                 close_list()
-                parts.append('<ol>')
+                parts.append('<ol style="margin:4px 0 8px 0;">')
                 list_tag = 'ol'
-            parts.append(f'<li>{_inline_md(html.escape(m.group(1)))}</li>')
+            parts.append(f'<li style="margin:0 0 4px 0;">'
+                         f'{_inline_md(html.escape(m.group(1)))}</li>')
             i += 1
             continue
 
@@ -302,6 +335,46 @@ def _cap_code_lines(text: str, cap: int = 60):
     return '\n'.join(out), total
 
 
+def _code_header_html(lang: str, href: str = '') -> str:
+    """E 代码块抬头条（mac 窗口味）：红黄绿三点 + 语言名左、复制右。
+    QLabel 富文本不能嵌按钮，用单行两格表格承载；复制仍是 copycode: 锚点，
+    点击后就地变 ✓。href 为空（流式期）只留三点+语言名，不留点不动的死链接；
+    抬头常驻使流式↔定稿高度一致，不因补锚点而跳一下。
+    注：Qt 富文本不认 border-radius / padding（实测），内边距靠 cellpadding。"""
+    th = get_theme()
+    _c2 = th['text_secondary']
+    # 抬头与代码体同属一张卡：抬头比代码体略深一档，做出「标题栏」层次
+    _bd = th['border_color']
+    _bg = (_T._darken(_bd, 0.05) if _T._luminance(_bd) > 0.5
+           else _T._lighten(_bd, 0.06))
+    _fs = _T.TYPE_CAPTION
+    name = html.escape(lang) if lang else t('代码')
+    # macOS 交通灯三色（语义固定色，不随主题变，深浅色下都辨识）
+    # 三点用 caption 字号：跟语言名/复制同高，抬头行高不被正文 15px 撑高
+    dots = (f'<span style="font-size:{_fs}px;">'
+            '<span style="color:#FF5F57;">&#9679;</span>&nbsp;'
+            '<span style="color:#FEBC2E;">&#9679;</span>&nbsp;'
+            '<span style="color:#28C840;">&#9679;</span></span>')
+    left = (f'{dots}&nbsp;&nbsp;<span style="color:{_c2};'
+            f'font-size:{_fs}px;">{name}</span>')
+    right = ''
+    if href:
+        right = (f'<a href="{href}" style="color:{th["accent_color"]};'
+                 f'text-decoration:none;font-size:{_fs}px;">{t("复制代码")}</a>')
+    else:
+        # 流式期占位：与锚点同字号的空格，抬头行高与定稿一致（不跳 12px）
+        right = f'<span style="font-size:{_fs}px;">&nbsp;</span>'
+    return (
+        f'<table width="100%" cellspacing="0" cellpadding="2" bgcolor="{_bg}" '
+        f'style="margin:0;">'
+        # 单元格自身也设 caption 字号：否则继承气泡正文 15px，行盒被撑高、
+        # 12px 的三点/文字坐在基线上 → 抬头偏高且上方留白多
+        f'<tr><td style="font-size:{_fs}px;">{left}</td>'
+        f'<td style="font-size:{_fs}px;">'
+        f'<p style="text-align:right;margin:0;">{right}</p></td>'
+        f'</tr></table>')
+
+
 def _format_content(text: str, keep_blanks: bool = False,
                     code_copy: bool = True) -> str:
     """Markdown → Qt 富文本 HTML：代码块 / 标题 / 列表 / 引用 / 表格 / 行内样式；
@@ -314,27 +387,40 @@ def _format_content(text: str, keep_blanks: bool = False,
         if idx % 2 == 0:
             parts.append(_blocks_to_html(seg, keep_blanks))
         else:
+            # 语言名只认 fence 的 info string（```python 的 python）：split
+            # 后 odd 段若不以换行开头即带 info；裸 ``` 的首行是代码本体，
+            # 旧版「首行短就当语言吃掉」会把 x=1 这类代码误显示成抬头语言
+            # 且少一行代码（review P2-4）
+            _has_info = bool(seg) and not seg.startswith('\n')
             seg2 = seg.strip('\n')
-            lines = seg2.split('\n')
-            # 去掉首行语言标记（如 ```python）
-            if len(lines) > 1 and len(lines[0]) <= 20 and ' ' not in lines[0].strip():
-                lines = lines[1:]
+            lines = seg2.split('\n') if seg2 else []
+            lang = ''
+            if _has_info and lines and lines[0].strip():
+                _tok = lines[0].strip().split()[0]
+                if len(_tok) <= 20:
+                    lang = _tok
+                    lines = lines[1:]
             # white-space: pre-wrap 保留代码换行缩进，超宽行在气泡内自动折行；
             # 裸 <pre> 按单行布局，超出气泡宽度的部分会在右缘被裁掉（回复被截断）
             code = chr(10).join(lines)
-            # 代码块右上角「复制代码」锚点：QLabel 富文本无法嵌按钮，
-            # 用 copycode: 协议链接承载代码本体（URL 编码），点击即复制
-            head = ''
+            # 抬头条：语言名左 + 「复制代码」锚点右（copycode: 协议承载代码本体）
+            _href = ''
             if code_copy:
                 from urllib.parse import quote
-                _accent = get_theme()['accent_color']
                 _href = 'copycode:' + quote(code, safe='')
-                head = (
-                    f'<div style="text-align:right;margin:0 0 4px 0;">'
-                    f'<a href="{_href}" style="color:{_accent};text-decoration:none;'
-                    f'font-size:{_T.TYPE_CAPTION}px;">{t("复制代码")}</a></div>')
+            head = _code_header_html(lang, _href)
+            # 代码体底色/等宽字体走内联样式：Qt QSS 选择器管不到富文本
+            # 子元素（#bubbleAssistant pre 那条实测不生效），内联才真上色
+            _code_bg = get_theme()['border_color']
+            # 代码体也装进单格表格：富文本不认 pre 的 padding，靠 cellpadding
+            # 才有内边距（否则代码贴着灰底边缘，观感「原始」）
             parts.append(
-                head + f'<pre style="white-space: pre-wrap;">{html.escape(code)}</pre>'
+                head
+                + f'<table width="100%" cellspacing="0" cellpadding="8" '
+                  f'bgcolor="{_code_bg}" style="margin:0;"><tr><td>'
+                  '<pre style="white-space: pre-wrap; margin:0; '
+                  'font-family: Consolas, monospace;">'
+                + html.escape(code) + '</pre></td></tr></table>'
             )
     return ''.join(parts)
 
@@ -843,6 +929,17 @@ class SessionItemDelegate(QStyledItemDelegate):
         color = QColor(option.palette.text().color())
         # 条目底色较深时（选中态等）跟随文字色，保证图标可见
         r = option.rect
+        # 未读点：左留白内 accent 小圆点（QSS item 左 padding 12px，点占 4..10，
+        # 不挤文字也不碰右 zone 图标）；垂直对齐标题行中线
+        if index.data(Qt.ItemDataRole.UserRole + 3):
+            from PyQt6.QtCore import QRectF
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(get_theme()['accent_color']))
+            cy = r.top() + 8 + option.fontMetrics.height() / 2.0
+            painter.drawEllipse(QRectF(r.left() + 4, cy - 3, 6, 6))
+            painter.restore()
         icon_w = 14
         x = r.right() - 8 - icon_w
         y0 = self.icon_block_top(r)
@@ -922,6 +1019,104 @@ class _ReserveWidget(QWidget):
 
     def heightForWidth(self, w):
         return self.sizeHint().height()
+
+
+_REASON_COLLAPSED_LINES = 3  # 折叠保留行数（不清空，方便扫一眼最后思考）
+_REASON_EXPANDED_LINES = 12  # 展开封顶行数（框内滚动，不全撑开推走正文）
+_REASON_STREAM_LINES = 5  # 流式期封顶行数（保持原观感与跟随锁）
+
+
+class _EdgeFade(QWidget):
+    """消息区顶/底渐变遮罩（Lobe ScrollShadow 取向）：该方向有溢出时淡入、
+    贴边淡出，提示「还有内容」。仅叠加绘制渐变，不对滚动内容用 opacity
+    effect、不引入 QSS 圆角裁剪遮罩；鼠标穿透不影响选择/滚动。"""
+
+    def __init__(self, parent, top: bool):
+        super().__init__(parent)
+        self._top = top
+        self._alpha = 0.0
+        self._anim = None
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.hide()
+
+    def set_alpha(self, a: float):
+        a = max(0.0, min(1.0, a))
+        self._alpha = a
+        self.setVisible(a > 0.01)
+        self.update()
+
+    def paintEvent(self, e):
+        if self._alpha <= 0.01:
+            return
+        from PyQt6.QtGui import QPainter, QColor, QLinearGradient
+        bg = get_theme()['bg_color']
+        p = QPainter(self)
+        g = QLinearGradient(0, 0, 0, self.height())
+        c0 = QColor(bg)
+        c0.setAlphaF(self._alpha)
+        c1 = QColor(bg)
+        c1.setAlphaF(0.0)
+        if self._top:
+            g.setColorAt(0.0, c0)
+            g.setColorAt(1.0, c1)
+        else:
+            g.setColorAt(0.0, c1)
+            g.setColorAt(1.0, c0)
+        p.fillRect(self.rect(), g)
+        p.end()
+
+
+class _FocusGlow(QWidget):
+    """D 输入框聚焦光晕：聚焦时沿输入框圆角边框内侧散出一圈极淡 accent
+    柔光（160ms 淡入、失焦淡出）。自绘同心圆角环、越往内越淡，不用
+    opacity effect、不加 QSS 圆角裁剪遮罩（分数 DPI 安全）；鼠标穿透，
+    不影响输入/选择/拖拽。光带落在输入框 padding 内，不压文字。"""
+
+    _BAND = 6          # 光带宽度（逻辑像素，≤ 输入框 8px 上下 padding）
+    _PEAK_ALPHA = 0.26  # 贴边框处峰值透明度（极淡，不抢文字）
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self._alpha = 0.0
+        self._radius = _T.R_WIN
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.hide()
+
+    def set_alpha(self, a: float):
+        a = max(0.0, min(1.0, float(a)))
+        self._alpha = a
+        vis = a > 0.01
+        if vis != self.isVisible():
+            self.setVisible(vis)
+            # 显式重绘父区：隐藏/显示瞬间若父 backingstore 残留旧合成像素，
+            # 贴底滚轮不再产生 valueChanged/重绘 → 残影常亮（实机「末行半阴影、
+            # 上滚再下滚才消失」）。父区 update 保证擦除/补画立即发生
+            p = self.parentWidget()
+            if p is not None:
+                p.update(self.geometry())
+        self.update()
+
+    def paintEvent(self, e):
+        if self._alpha <= 0.01:
+            return
+        from PyQt6.QtCore import QRectF
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        col = QColor(get_theme()['accent_color'])
+        n = self._BAND
+        for k in range(n):
+            # k=0 紧贴边框最亮，向内平方衰减 → 柔和光晕而非硬描边
+            f = (1.0 - k / n) ** 2
+            col.setAlphaF(min(1.0, self._PEAK_ALPHA * self._alpha * f))
+            p.setPen(QPen(col, 1))
+            off = k + 0.5
+            r = QRectF(self.rect()).adjusted(off, off, -off, -off)
+            rad = max(1.0, self._radius - k)
+            p.drawRoundedRect(r, rad, rad)
+        p.end()
 
 
 class _BubbleRow(QWidget):
@@ -1345,6 +1540,8 @@ class ChatWindow(QWidget):
 
         self._current_session_id: Optional[str] = None
         self._worker: Optional[ChatWorker] = None
+        # 后台生成完成（含失败落库）的会话 id：条目画未读点，切到该会话即清
+        self._unread_sessions: set = set()
         self._trusted_skills: set = set()  # 本会话勾选过「不再询问」的技能
         self._stream_buffer = ""
         self._reasoning_buffer = ""  # 思考模型的流式思考内容缓冲
@@ -1610,6 +1807,12 @@ class ChatWindow(QWidget):
         _mbar = self._message_scroll.verticalScrollBar()
         _mbar.rangeChanged.connect(self._on_main_range_changed)
         _mbar.valueChanged.connect(self._on_main_scroll_moved)
+        # B 滚动边缘渐变遮罩：顶/底溢出方向淡入提示（叠加绘制，非 opacity effect）
+        self._fade_top = _EdgeFade(self._message_scroll.viewport(), True)
+        self._fade_bottom = _EdgeFade(self._message_scroll.viewport(), False)
+        _mbar.rangeChanged.connect(self._update_edge_fades)
+        _mbar.valueChanged.connect(self._update_edge_fades)
+        self._message_scroll.viewport().installEventFilter(self)
         # 「回到底部」浮标：离开底部时出现在消息区右下角（滚动条左侧），
         # 点击平滑回底并恢复跟随；不进布局，随视口尺寸/滚动位置定位
         self._jump_btn = AnimatedButton('↓ ' + t('回到底部'), self._message_scroll)
@@ -1619,6 +1822,16 @@ class ChatWindow(QWidget):
         self._jump_btn.setToolTip(t('回到最新消息'))
         self._jump_btn.clicked.connect(self._jump_to_bottom)
         self._jump_btn.hide()
+        # 未读小圆点：上滚阅读期间来了新内容 → 浮标右上角 accent 圆点，
+        # 回底/贴底即清（鼠标穿透，不挡点击）
+        self._jump_dot = QWidget(self._jump_btn)
+        self._jump_dot.setFixedSize(8, 8)
+        self._jump_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._jump_dot.hide()
+        self._jump_unread = False
+        self._jump_seen_max = 0
+        self._jump_in_drv = None
+        self._jump_baseline_pending = False
         self._stream_label: Optional[QLabel] = None  # 流式输出中的气泡正文
         self._stream_reason_label: Optional[QLabel] = None  # 流式思考块内容
         self._stream_reason_scroll: Optional[QScrollArea] = None
@@ -1710,6 +1923,15 @@ class ChatWindow(QWidget):
         self._attach_btn.setToolTip(t('添加图片（也可 Ctrl+V 粘贴或拖拽图片文件）'))
         self._attach_btn.clicked.connect(self._on_attach_clicked)
         self._input_box.installEventFilter(self)
+        # D 聚焦光晕：叠在输入框上的柔光环（鼠标穿透），随输入框几何走。
+        # 不改布局边距/按钮定位（O8 锁按钮坐标），光带落在 padding 内不压字。
+        self._input_glow = _FocusGlow(self._input_box)
+        self._input_glow_drv = None
+        # 光晕须盖在输入框之上才可见（输入框底不透明），但让发送/图片按钮
+        # 压在光晕之上，避免柔光糊住图标
+        self._input_glow.raise_()
+        self._send_btn.raise_()
+        self._attach_btn.raise_()
 
         input_bar.addWidget(self._input_box, 1)
         right.addLayout(input_bar)
@@ -1912,7 +2134,7 @@ class ChatWindow(QWidget):
                 background-color: {_with_alpha(t['accent_color'], 0.12)};
             }}
         """)
-        self._jump_btn.setStyleSheet(f"""
+        self._jump_btn_style = f"""
             #jumpBottomBtn {{
                 background-color: {bg2}; color: {text1};
                 border: 1px solid {border}; border-radius: {_T.pill(28)}px;
@@ -1921,7 +2143,12 @@ class ChatWindow(QWidget):
             #jumpBottomBtn:hover {{
                 border-color: {t['accent_color']}; color: {t['accent_color']};
             }}
-        """)
+        """
+        self._jump_btn.setStyleSheet(self._jump_btn_style)
+        _dot = getattr(self, '_jump_dot', None)
+        if _dot is not None:
+            _dot.setStyleSheet(
+                f"background-color: {accent}; border-radius: {_T.pill(8)}px;")
         self._message_scroll.setStyleSheet(f"""
             #messageView {{
                 background-color: {bg}; border: none;
@@ -1941,20 +2168,23 @@ class ChatWindow(QWidget):
             #messageView QScrollBar:vertical:disabled {{ background: transparent; }}
             #messageView QScrollBar::handle:vertical:disabled {{ background: transparent; }}
             #bubbleUser {{
-                background-color: transparent; color: {text1};
-                border: 1px solid {bubble_border}; border-radius: {_T.R_WIN}px;
+                background-color: {_with_alpha(accent, 0.14)}; color: {text1};
+                border: none; border-radius: {_T.R_WIN}px;
                 padding: 8px 12px; font-size: {font_size}px;
+                font-family: 'Microsoft YaHei';
             }}
             #bubbleAssistant {{
-                background-color: {bg2}; color: {text1};
-                border: 1px solid {bubble_border};
-                border-radius: {_T.R_WIN}px; padding: 8px 12px;
+                background-color: transparent; color: {text1};
+                border: none; padding: 0px;
                 font-size: {font_size}px;
+                font-family: 'Microsoft YaHei';
             }}
-            #bubbleUser pre, #bubbleAssistant pre {{
-                background-color: {border}; padding: 6px;
-                font-family: Consolas, monospace;
+            #bubbleMeta {{
+                color: {text2}; font-size: {_T.TYPE_CAPTION}px;
             }}
+            /* 代码体底色/等宽字体不走 QSS：Qt 样式表管不到富文本子元素
+               （#bubbleAssistant pre 实测不生效），真生效的是 _format_content
+               里的内联 bgcolor/Consolas（review P2-3 删死规则） */
             #bubbleAssistant QLabel {{ background: transparent; }}
             #bubbleReasoning {{
                 background-color: transparent;
@@ -2005,7 +2235,7 @@ class ChatWindow(QWidget):
                 padding: 8px 12px; font-size: {font_size}px;
                 selection-background-color: {accent}; selection-color: {_T.contrast_text_on(accent)};
             }}
-            #chatInput:focus {{ border: 2px solid {text2}; padding: 8px 8px; }}
+            #chatInput:focus {{ border: 2px solid {accent}; padding: 8px 8px; }}
             #chatInput QScrollBar:vertical {{
                 background: transparent; width: 6px; margin: 2px;
             }}
@@ -2206,6 +2436,9 @@ class ChatWindow(QWidget):
         # relayout 再按真实宽度重刷（肉眼可见「截断后恢复」）；
         # 选中同步（_ensure_session）也依赖列表先就绪
         self._reload_session_list()
+        # 进窗口即看到当前会话：它的未读点清掉（后台其它会话的点保留）
+        if self._current_session_id:
+            self._mark_session_unread(self._current_session_id, False)
         # 首次打开：show() 之后布局才有真实视口宽度，此时再渲染消息，
         # 气泡直接按正确宽度定稿；在 show 前渲染会按退化宽度排版，
         # 随后 resize 防抖再重排 → 首次进入消息区肉眼可见「调整一下」
@@ -2332,6 +2565,8 @@ class ChatWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # 宽度变化→历史行换行改变，冻结的旧高度失效：解除，下次 flush 按新宽重冻
+        self._release_hist_labels()
         # 尺寸变化停止后（拖拽边缘/最大化）再重排，避免频繁重建气泡
         self._relayout_timer.start()
 
@@ -2522,10 +2757,17 @@ class ChatWindow(QWidget):
         if event.type() == QEvent.Type.Wheel:
             if obj is self._message_scroll.viewport():
                 self._cancel_main_follow_anim()
+                # 贴底滚轮 value 不变 → valueChanged 不发射 → 遮罩不被重新
+                # 评估；显式刷一次，任何残留状态都随用户滚轮自愈
+                self._update_edge_fades()
             else:
                 rs = self._stream_reason_scroll
                 if rs is not None and obj is rs.viewport():
                     self._cancel_reason_follow_anim()
+        # 视口尺寸变化 → 重定位顶底渐变遮罩
+        if obj is self._message_scroll.viewport() \
+                and event.type() == QEvent.Type.Resize:
+            self._update_edge_fades()
         # 发送图标跟随输入区尺寸变化固定在右下角
         if obj is self._input_box and event.type() == QEvent.Type.Resize:
             self._position_send_btn()
@@ -2602,7 +2844,20 @@ class ChatWindow(QWidget):
 
         if obj is self._message_scroll.viewport() \
                 and event.type() == event.Type.Resize:
+            # 视口尺寸变化会改 range 但与新增内容无关：标记基线待定，
+            # 期间的 rangeChanged 不点亮未读且持续重基水位（review P2-2）
+            self._jump_baseline_pending = True
             self._update_jump_btn()
+            QTimer.singleShot(0, self._finish_jump_baseline)
+
+        # D 聚焦光晕：输入框尺寸/位置变化时同步光晕几何；聚焦/失焦淡入淡出
+        if (obj is self._input_box or obj is self._input_edit) \
+                and event.type() == event.Type.Resize:
+            self._position_input_glow()
+        if obj is self._input_edit and event.type() == event.Type.FocusIn:
+            self._animate_input_glow(1.0)
+        if obj is self._input_edit and event.type() == event.Type.FocusOut:
+            self._animate_input_glow(0.0)
 
         if obj is self._input_edit and event.type() == event.Type.KeyPress:
             if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -2616,6 +2871,52 @@ class ChatWindow(QWidget):
                     self._stop_generation()
                     return True
         return super().eventFilter(obj, event)
+
+    # ------------------------------------------------------------------
+    # D 输入框聚焦光晕
+    # ------------------------------------------------------------------
+    def _position_input_glow(self):
+        """光晕与输入框同几何（画在边框内侧），随内容长高/拖拽实时跟随"""
+        glow = getattr(self, '_input_glow', None)
+        if glow is None:
+            return
+        glow.setGeometry(self._input_edit.geometry())
+        glow.raise_()
+        self._send_btn.raise_()
+        self._attach_btn.raise_()
+
+    def _animate_input_glow(self, target: float):
+        """聚焦 160ms 淡入 / 失焦 140ms 淡出（PreciseAnimDriver 手动 scrub）"""
+        glow = getattr(self, '_input_glow', None)
+        if glow is None:
+            return
+        try:
+            from .anim_clock import animate_float, stop_driver
+        except ImportError:
+            from src.ui.anim_clock import animate_float, stop_driver
+        from PyQt6 import sip
+        if self._input_glow_drv is not None:
+            stop_driver(self._input_glow_drv)
+            self._input_glow_drv = None
+        if abs(glow._alpha - target) < 0.01:
+            glow.set_alpha(target)
+            return
+        self._position_input_glow()
+        _start = glow._alpha
+        _ms = 160 if target > 0 else 140
+
+        def _apply(v):
+            if sip.isdeleted(glow):
+                return
+            glow.set_alpha(float(v))
+
+        def _done():
+            self._input_glow_drv = None
+            if not sip.isdeleted(glow):
+                glow.set_alpha(target)
+
+        self._input_glow_drv = animate_float(
+            self, _start, target, _ms, _apply, on_finished=_done)
 
     # ------------------------------------------------------------------
     # 发送图标按钮
@@ -2847,6 +3148,23 @@ class ChatWindow(QWidget):
         item.setData(Qt.ItemDataRole.UserRole, s['id'])
         item.setData(Qt.ItemDataRole.UserRole + 1, title)  # 完整标题（重命名预填用）
         item.setData(Qt.ItemDataRole.UserRole + 2, pinned)  # 置顶标记（委托画📌）
+        item.setData(Qt.ItemDataRole.UserRole + 3,
+                     s['id'] in getattr(self, '_unread_sessions', ()))  # 未读点
+
+    def _mark_session_unread(self, sid, unread=True):
+        """后台会话落新消息 → 条目未读点；切到该会话/进窗口看到它 → 清。
+
+        只改该行数据 role + 视口重绘，不整表重刷（重刷会销毁行内重命名编辑框）"""
+        if unread:
+            self._unread_sessions.add(sid)
+        else:
+            self._unread_sessions.discard(sid)
+        for i in range(self._session_list.count()):
+            it = self._session_list.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) == sid:
+                it.setData(Qt.ItemDataRole.UserRole + 3, bool(unread))
+                break
+        self._session_list.viewport().update()
 
     def _reload_session_list(self):
         current_sid = self._current_session_id
@@ -3022,6 +3340,7 @@ class ChatWindow(QWidget):
     def _delete_session(self, sid):
         if not sid:
             return
+        self._unread_sessions.discard(sid)
         _e = self._view_cache.pop(sid, None)
         if _e is not None and _e['container'] is not self._message_container:
             _e['container'].deleteLater()
@@ -3047,6 +3366,8 @@ class ChatWindow(QWidget):
         # 切会话不取消生成：在跑 worker 挂后台继续，切回再接管（用户反馈
         # 「切走再切回像被取消」）。仅用户主动停止/关窗才 _cancel_worker。
         self._detach_worker_to_bg()
+        # 切到该会话即视为已读：清未读点（只改该行，不整表重刷）
+        self._mark_session_unread(session_id, False)
         # 切会话时丢弃未发送的图片附件，避免误发到别的会话
         _strip = getattr(self, '_attach_strip', None)
         if _strip is not None:
@@ -3065,7 +3386,13 @@ class ChatWindow(QWidget):
                 self._session_list.setCurrentItem(item)
                 self._session_list.scrollToItem(item)
                 break
+        # 切会话即已读：清浮标未读态；新会话 range 与旧会话无关，基线待定
+        # 期间的 rangeChanged 不点亮（review P2-2，避免带着旧水位误点亮）
+        self._jump_unread = False
+        self._jump_baseline_pending = True
         self._render_messages()
+        QTimer.singleShot(0, self._finish_jump_baseline)
+        self._update_jump_dot()
         self._reattach_bg(session_id)
         self._refresh_ctx_usage()
 
@@ -3380,8 +3707,19 @@ class ChatWindow(QWidget):
         # 否则动画回调访问已删除的 QScrollBar（切会话时崩溃）。
         self._cancel_main_follow_anim()
         self._cancel_reason_follow_anim()
+        self._release_hist_labels()   # 重建将销毁旧标签，先解除高度冻结
         session = self._store.get_session(self._current_session_id) if self._current_session_id else None
         messages = (session or {}).get('messages', [])
+        # C 入场动效仅针对「同会话新增消息」（发送/定稿）：全量重渲染不逐条
+        # 动画；切会话即使消息数变多也不动画（review P2-1：旧版只比条数，
+        # 切到更长会话会让历史末行误淡入）
+        _animate_new = (
+            self._current_session_id == getattr(self, '_prev_render_sid', None)
+            and len(messages) > getattr(self, '_prev_render_count', 0))
+        self._prev_render_sid = self._current_session_id
+        self._prev_render_count = len(messages)
+        self._last_hist_row = None
+        self._last_hist_lbl = None
 
         # 只有用户停留在底部附近时才自动跟随滚动（修复生成时向上滚动导致的闪烁）
         bar = self._message_scroll.verticalScrollBar()
@@ -3400,6 +3738,8 @@ class ChatWindow(QWidget):
         pending = (self._worker is not None and self._worker.isRunning()
                    and not streaming_extra.strip() and not streaming_reasoning.strip())
         streaming = bool(streaming_extra or streaming_reasoning or pending)
+        if not streaming:
+            self._stream_row_animated = False
         # 签名含首屏窗口 limit 与主题/字号：点「加载更早」只改 limit、换主题
         # 只改样式，消息本身没变，若不入签名会被缓存命中吞掉重建（review P1/P4）
         limit = getattr(self, '_msg_render_limit', 60)
@@ -3561,10 +3901,14 @@ class ChatWindow(QWidget):
                     _prev_ts = ts
                 # 流式生成中不显示回退按钮（此刻数据正在写入）
                 _rw = None if (self._worker and self._worker.isRunning()) else _idx
-                row, _ = self._make_bubble(
+                row, _lbl = self._make_bubble(
                     role, content, reasoning=reasoning, usable=usable,
-                    rewind_index=_rw, images=message_images(m))
+                    rewind_index=_rw, images=message_images(m), ts=ts)
                 self._message_layout.addWidget(row)
+                self._last_hist_row, self._last_hist_lbl = row, _lbl
+
+        if _animate_new and self._last_hist_row is not None:
+            self._animate_row_entrance(self._last_hist_row, self._last_hist_lbl)
 
         # 慢响应指示：worker 在跑但还没有任何思考/正文 chunk 时，
         # 显示「正在思考…」气泡（呼吸光标 + 秒数），不让界面看起来没反应
@@ -3592,6 +3936,9 @@ class ChatWindow(QWidget):
             label.setVisible(bool(streaming_extra.strip())
                              or not streaming_reasoning.strip() or pending)
             self._stream_label = label
+            if not getattr(self, '_stream_row_animated', False):
+                self._animate_row_entrance(row, label)
+                self._stream_row_animated = True
             rlabel = row.findChild(QLabel, "reasoningContent")
             if rlabel is not None:
                 rlabel.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
@@ -3610,26 +3957,24 @@ class ChatWindow(QWidget):
                     # 不做逐行长高动画：平滑过渡读起来像「新行在滑动」（用户
                     # 反馈）；瞬时长高让新行直接进入新增空间、首行纹丝不动
                     self._stream_reason_scroll._animate_grow = False
-                    # 占位补偿：思考框每长高 1px，占位（sizeHint 引用框高）
-                    # 缩小 1px，消息区总高恒定 → rangeChanged 不再触发底部
-                    # 跟随 → 「思考过程」标题位置固定、内容向下生长；长到
-                    # 5 行上限后占位归零。仅纯思考阶段创建（必须先于 fit 登记，
-                    # 使 fit/动画的每次 applyHeight 都触发占位重新度量）：
-                    # 正文开始后思考停止增长，占位只剩空隙、移除时塌陷
-                    if not streaming_extra.strip():
-                        from math import ceil
-                        _cap5 = int(ceil(self._reason_line_h(self._stream_reason_label) * 5))
-                        _sp = _ReserveWidget(self._stream_reason_scroll, _cap5)
-                        self._stream_reserve = (_sp, _cap5)
-                        self._stream_reason_scroll._reserve_w = _sp
+                    # 占位补偿已弃用：原想让思考框长高 Δ、占位缩小 Δ 使行高恒定、
+                    # 标题固定。但框高与占位高的布局 settle 不同步，增长期行高
+                    # 瞬时回落 ±一行 → 主滚动跟着上下抖（探针 rowH 140↔156、
+                    # val 1192↔1208）。改为思考行随内容自然长高、主滚动同帧贴底
+                    # 单调跟随（无占位时探针 rowH/val 单调无振荡），更平滑。
+                    # _stream_reserve 恒 None，相关补偿/移除分支自动空转。
                     # 与 _make_reasoning_block 初始 fit 同基准（usable - 24）：
                     # 宽度基准不一会让入布局后的重测折行变化、整段文字偶发跳变
                     self._fit_reasoning_scroll(self._stream_reason_scroll,
                                                width_hint=max(usable - 24, 60))
             self._message_layout.addWidget(row)
             self._stream_row = row
-            # 清单 6：助手气泡首次出现做一次性几何入场（高度生长，不用 opacity）
-            if not getattr(self, '_had_stream_row', False):
+            # 清单 6：助手气泡首次出现做一次性几何入场（高度生长，不用 opacity）。
+            # 但「思考先行」流式行不做入场：思考框自带逐行长高 + 占位补偿，
+            # grow_in 把 maximumHeight 从 0 缓动到首帧 sizeHint 再解除，期间
+            # 内容已在长高 → 约束裁剪内容、解除瞬间跳到真实高 = 思考框刚出来抖一下。
+            # 思考行直接按自然高出现，由占位/追底保证平滑。
+            if not getattr(self, '_had_stream_row', False) and not streaming_reasoning:
                 try:
                     from .busy import grow_in
                 except ImportError:
@@ -3645,6 +3990,10 @@ class ChatWindow(QWidget):
         self._had_stream_row = bool(streaming_extra or streaming_reasoning)
         self._message_layout.addStretch()
         self._message_container.show()
+        # 用户气泡落布局 + QSS 生效后精修单行宽（同步、控件皆存活，避免
+        # 延迟定时器踩到缓存清理中已删的行）；防度量偏窄被迫逐字换行
+        for _ul in self._message_container.findChildren(QLabel, 'bubbleUser'):
+            self._refit_user_bubble(_ul)
         if not streaming and sid:
             cache[sid] = {'container': self._message_container, 'sig': sig,
                           'scroll': bar.maximum() if stick else bar.value(),
@@ -3760,7 +4109,8 @@ class ChatWindow(QWidget):
                      html_ready: bool = False, usable: int = 400,
                      reasoning_plain: bool = False,
                      rewind_index: Optional[int] = None,
-                     images: Optional[List[str]] = None):
+                     images: Optional[List[str]] = None,
+                     ts: Optional[int] = None):
         """创建单条消息气泡（返回行容器与正文 QLabel）；
         带思考过程时思考块作为独立气泡叠在正文气泡上方；
         带图片时缩略图排在正文气泡上方（纯 pixmap，点击放大）；
@@ -3788,6 +4138,24 @@ class ChatWindow(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)  # 思考气泡与正文气泡的间距
 
+        # 助手 docs 式抬头：名字 + 时间（Lobe ChatItem 取向；蓝色 AI 头像已按用户要求移除）
+        # 正文无边框通栏；用户侧为右对齐 accent 淡底气泡（见下）
+        if role == 'assistant':
+            meta = QWidget()
+            ml = QHBoxLayout(meta)
+            ml.setContentsMargins(0, 0, 0, 0)
+            ml.setSpacing(6)
+            nm = QLabel(t('AI 助手'))
+            nm.setObjectName('bubbleMeta')
+            ml.addWidget(nm)
+            if ts:
+                from datetime import datetime
+                tm = QLabel(datetime.fromtimestamp(ts / 1000).strftime('%H:%M'))
+                tm.setObjectName('bubbleMeta')
+                ml.addWidget(tm)
+            ml.addStretch(1)
+            lay.addWidget(meta)
+
         if reasoning.strip() and role == 'assistant':
             # 思考过程独立成气泡，正文气泡紧随其下
             lay.addWidget(self._make_reasoning_bubble(reasoning, usable, reasoning_plain))
@@ -3805,12 +4173,43 @@ class ChatWindow(QWidget):
                 lab = ThumbLabel(img, BUBBLE_THUMB_MAX, thumbs)
                 lab.clicked.connect(lambda im=img: exec_preview_with_fade(im, self))
                 tl.addWidget(lab)
-            tl.addStretch(1)
+            if role == 'user':
+                tl.insertStretch(0, 1)  # 用户缩略图右对齐
+            else:
+                tl.addStretch(1)
             lay.addWidget(thumbs)
         label.setObjectName("bubbleUser" if role == 'user' else "bubbleAssistant")
         if _imgs and not text_html.strip():
             label.setVisible(False)  # 纯图片消息不留空壳气泡
-        lay.addWidget(label)  # 占满整行，与聊天区同宽
+        if role == 'user':
+            # 右对齐 accent 淡底气泡：限宽避免整行铺满，留出对话呼吸感。
+            # 换行 QLabel 的 sizeHint/minimumSizeHint 都是启发式窄宽（CJK 甚至
+            # 单字），靠布局给宽会缩成一字；按文档理想宽显式定宽：短消息=全文
+            # 一行、长消息=上限内换行。+24 为 QSS 水平 padding 12*2
+            from PyQt6.QtGui import QTextDocument, QFont
+            _maxw = min(usable, int(usable * 0.85))
+            _d = QTextDocument()
+            _d.setDocumentMargin(0)
+            # 度量字体须与 QSS 渲染字体一致（雅黑+配置字号），否则理想宽偏小
+            # 导致短消息末字折行
+            _f = QFont('Microsoft YaHei')
+            _f.setPixelSize(self._config.get('font.size', 15))
+            _d.setDefaultFont(_f)
+            _d.setHtml(text_html)
+            # 首帧估计宽：idealWidth 只是裸文本 advance，QLabel 富文本单行布局
+            # 还要更多（实测 +15 左右），+16 余量防首帧折行；落布局后再按
+            # label 自身「关换行 sizeHint」精修到贴内容（含 QSS padding）
+            label.setFixedWidth(min(_maxw, int(_d.idealWidth()) + 24 + 2 + 16))
+            label.setProperty('userBubbleCap', _maxw)
+            wrap = QWidget()
+            wl = QHBoxLayout(wrap)
+            wl.setContentsMargins(0, 0, 0, 0)
+            wl.setSpacing(0)
+            wl.addStretch(1)
+            wl.addWidget(label)
+            lay.addWidget(wrap)
+        else:
+            lay.addWidget(label)  # 助手 docs 式通栏
         if _hidden:
             _exp = AnimatedButton(t('展开剩余 {0} 行代码', _hidden))
             _exp.setObjectName("loadEarlier")
@@ -3826,10 +4225,28 @@ class ChatWindow(QWidget):
             lay.addWidget(_exp)
         if rewind_index is not None:
             _bubble_bg = (get_theme()['accent_color'] if role == 'user'
-                          else get_theme()['bg_secondary'])
+                          else get_theme()['bg_color'])
             row.set_hover_button(self._make_rewind_btn(rewind_index, _bubble_bg))
             self._install_rewind_menu(label, rewind_index, content)
         return row, label
+
+    def _refit_user_bubble(self, lab):
+        """用户气泡落布局/QSS 生效后精修宽度：关换行取 label 自身 sizeHint
+        （=真实单行宽，含 QSS padding 与富文本布局开销），再 capped 定宽。
+        修复「度量字体/idealWidth 与渲染不符 → 气泡过窄被迫逐字换行」。"""
+        from PyQt6 import sip
+        try:
+            if sip.isdeleted(lab):
+                return
+            cap = lab.property('userBubbleCap') or 400
+            lab.ensurePolished()
+            _ww = lab.wordWrap()
+            lab.setWordWrap(False)
+            _w = lab.sizeHint().width()
+            lab.setWordWrap(_ww)
+            lab.setFixedWidth(min(int(cap), _w))
+        except RuntimeError:
+            pass
 
     @staticmethod
     def _contrast_color(hex_color: str) -> str:
@@ -3897,7 +4314,7 @@ class ChatWindow(QWidget):
                     and '<think>' in content.lower():
                 _, content = _split_think_tags(content)
             bg = (theme['accent_color'] if role == 'user'
-                  else theme['bg_secondary'])
+                  else theme['bg_color'])
             w.set_hover_button(self._make_rewind_btn(_idx, bg))
             label = w.findChild(
                 QLabel, 'bubbleUser' if role == 'user' else 'bubbleAssistant')
@@ -3964,12 +4381,12 @@ class ChatWindow(QWidget):
         self._input_edit.setFocus()
 
     def _reasoning_qss(self, th) -> str:
-        """思考框虚线边框 QSS（直接设在控件上：祖先 stylesheet 在滚动区深层
+        """思考框边框 QSS（直接设在控件上：祖先 stylesheet 在滚动区深层
         对容器控件不生效）。须带 #bubbleReasoning 选择器限定自身，否则无选择器
-        的声明会下发到所有子控件（内部文字也被加框，用户反馈「这啥虚线」）。
-        样式还原最初：圆角 + 通用 border 色虚线。"""
-        return (f"#bubbleReasoning {{ background: transparent; "
-                f"border: 1px dashed {th['border_color']}; "
+        的声明会下发到所有子控件（内部文字也被加框）。
+        实线+浅底：虚线+透明太淡看不清（用户反馈）。"""
+        return (f"#bubbleReasoning {{ background: {th['bg_secondary']}; "
+                f"border: 1px solid {th['border_color']}; "
                 f"border-radius: {_T.R_WIN}px; }}")
 
     def _make_reasoning_bubble(self, reasoning: str, usable: int, plain: bool = False) -> QWidget:
@@ -4032,9 +4449,15 @@ class ChatWindow(QWidget):
         # 富文本 documentMargin 由其内部自洽处理；再减 4px 会把边界带的行
         # 多算一行 → 提前封顶/跟随 → 整段文字无故上移（低概率跳变来源）
         doc_h = label.heightForWidth(max(w, 40))
-        h = max(min(doc_h, collapsed_h), min_h)
-        # 严格大于才算封顶：恰好 5 行无滚动余量
-        scroll._capped = (doc_h > collapsed_h)
+        if getattr(scroll, '_user_expanded', False):
+            # 用户展开：封顶指定行数（框内滚），不全撑开把正文推走
+            exp_h = int(ceil(line_h * _REASON_EXPANDED_LINES))
+            h = max(min(doc_h, exp_h), min_h)
+            scroll._capped = (doc_h > exp_h)
+        else:
+            h = max(min(doc_h, collapsed_h), min_h)
+            # 严格大于才算封顶：恰好 5 行无滚动余量
+            scroll._capped = (doc_h > collapsed_h)
         scroll._fit_h = h
         # 滚动条策略保持 AsNeeded + 恒定右 gutter（见 _make_reasoning_block）：
         # 出现/消失不改视口宽，无折行跳变；滚轮与代码滚动（setValue）不受影响
@@ -4085,7 +4508,9 @@ class ChatWindow(QWidget):
         _th = get_theme()
         _sbw = 6
         scroll.setViewportMargins(0, 0, _sbw + 2, 0)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # 常驻 + 禁用态透明：展开全文无溢出时滚动条视觉隐藏但占位恒定，
+        # 不触发折行跳变；封顶滚动时正常可见
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         scroll.setStyleSheet(f"""
             #reasoningScroll QScrollBar:vertical {{
                 background: transparent; width: {_sbw}px; margin: 2px 0;
@@ -4096,6 +4521,12 @@ class ChatWindow(QWidget):
             }}
             #reasoningScroll QScrollBar::handle:vertical:hover {{
                 background: {_th['text_secondary']};
+            }}
+            #reasoningScroll QScrollBar:vertical:disabled {{
+                background: transparent;
+            }}
+            #reasoningScroll QScrollBar::handle:vertical:disabled {{
+                background: transparent;
             }}
             #reasoningScroll QScrollBar::add-line:vertical,
             #reasoningScroll QScrollBar::sub-line:vertical {{ height: 0; }}
@@ -4140,25 +4571,129 @@ class ChatWindow(QWidget):
         # 首次用 setFixedHeight 使 min==max，供流式折叠态判断使用
         scroll.setFixedHeight(rlabel.fontMetrics().lineSpacing() + 6)
         scroll._capped = False
+        # 宽度基准须等于真实视口宽（usable-22 框宽-10 滚动条 gutter），
+        # 否则首帧按偏宽估高、下一帧回补 → 思考框刚出来抖一下
         self._fit_reasoning_scroll(scroll,
-                                   width_hint=max(usable_w - 24, 60))
+                                   width_hint=max(usable_w - 32, 60))
+        if not plain:
+            # 历史/定稿默认折叠保留几行（正文优先可见），点「展开」看封顶全文
+            scroll._user_collapsed = True
+            scroll._user_expanded = False
+            _h = self._reason_target_h(scroll, _REASON_COLLAPSED_LINES)
+            scroll.applyHeight(_h)
+            scroll._fit_h = _h
+            toggle.setText(t('展开'))
         toggle.clicked.connect(
             lambda _=False, s=scroll, b=toggle: self._toggle_reasoning_collapse(s, b))
 
         return block
 
+    def _reason_target_h(self, scroll, lines: int) -> int:
+        """思考框目标高 = min(文档高, 指定行数行高)，至少 1 行"""
+        from math import ceil
+        label = scroll.findChild(QLabel, 'reasoningContent')
+        line_h = self._reason_line_h(label)
+        cap = int(ceil(line_h * lines))
+        w = scroll.viewport().width()
+        if w < 120:
+            w = max(self._message_scroll.viewport().width() - 60, 200)
+        doc_h = label.heightForWidth(max(w, 40))
+        return max(min(doc_h, cap), int(ceil(line_h)))
+
+    def _pin_range_bottom(self, bar, ms: int):
+        """短暂把主滚动条钉在底：定稿/折叠展开引起总高变化时保持阅读锚点。
+        钉底须延迟到布局 settle 后（singleShot 0 合帧）：收起时 range 逐帧
+        缩小，若用 rangeChanged 当下的 max 立即 setValue，会与布局钳回互相
+        打架逐帧振荡（展开只增不减故不抖）；settle 后取 settled max 才稳。"""
+        state = {'pending': False}
+
+        def _settle():
+            state['pending'] = False
+            try:
+                bar.setValue(bar.maximum())
+            except RuntimeError:
+                pass
+
+        def _pin(_mn, _mx):
+            if not state['pending']:
+                state['pending'] = True
+                QTimer.singleShot(0, _settle)
+        bar.rangeChanged.connect(_pin)
+
+        def _off():
+            try:
+                bar.rangeChanged.disconnect(_pin)
+            except (TypeError, RuntimeError):
+                pass
+        QTimer.singleShot(ms, _off)
+
     def _toggle_reasoning_collapse(self, scroll, btn):
-        """折叠/展开思考内容：沿用 animateToHeight 的占位同步机制（防标题抖动），
-        只把帧间隔提到 8ms 贴齐高刷新率。"""
+        """折叠保留几行（不清空）、展开封顶指定行数（框内滚），两者间高度
+        动画过渡（沿用 animateToHeight 占位同步防标题抖动，8ms 贴高刷）；
+        动画期间若原本贴底则钉底，防总高变化把视口甩动。"""
         if scroll is None:
             return
+        bar = self._message_scroll.verticalScrollBar()
+        pin = (bar.maximum() - bar.value()) <= 2
+        collapsing = not getattr(scroll, '_user_collapsed', False)
         if not getattr(scroll, '_user_collapsed', False):
             scroll._user_collapsed = True
-            scroll._fit_h = scroll.minimumHeight()
-            scroll.animateToHeight(0, interval_ms=_ANIM_TICK_MS)
+            scroll._user_expanded = False
+            target = self._reason_target_h(scroll, _REASON_COLLAPSED_LINES)
+            scroll._fit_h = target
+            # 收起＝瞬时落位，不做高度动画：长富文本下每帧视口重绘 ~12ms，
+            # 高度动画只能跑 ~20 帧，数百像素的收起每帧跳 15~25px = 实机上下抖；
+            # lockstep/自动钳回/容器定高/冻结历史 都消不掉该渲染成本阶梯。
+            # 瞬时一次落位（布局 settle 后主/框内各补一次贴底）无逐帧抖。
+            # 展开仍保留动画（range 只增、观感不抖）。
+            old_h = scroll.minimumHeight()
+            scroll.applyHeight(target)
+            ib = scroll.verticalScrollBar()
+            # 同帧一次性完成「框高+布局+主/框内贴底」，不留半更新中间帧
+            # （中间帧会让抬头/蓝色AI头像被瞬时拉长、并闪一下）。
+            _d = old_h - target
+            _val0 = bar.value()
+            _nm = max(bar.minimum(), bar.maximum() - _d)
+            bar.setMaximum(_nm)
+            if pin:
+                bar.setValue(_nm)   # 仅贴底者跟底
+            else:
+                # 阅读中不跳底：框整体在视口上方时按 Δ 上移值，保持正在读的
+                # 正文屏幕位置不动；框部分可见时保持值（框顶内容偏移不变→不跳）
+                _top = scroll.mapTo(self._message_container, QPoint(0, 0)).y()
+                if _top + old_h <= _val0:
+                    bar.setValue(max(0, min(_val0 - _d, _nm)))
+            _lw = scroll.widget()
+            _im = max(0, (_lw.height() if _lw else 0) - target)
+            ib.setMaximum(_im)
+            ib.setValue(_im)
+            try:
+                self._message_layout.activate()
+            except RuntimeError:
+                pass
+            # 只重绘受影响的本行（含头像/抬头），不做全容器 update（全容器
+            # 重绘=整窗闪一下）；外扩 2px 擦小数 DPI 物理残影（沿用焦点钩子先例）
+            _row = scroll.parent()
+            while _row is not None and _row.parent() is not self._message_container:
+                _row = _row.parent()
+            if _row is not None:
+                _row.update(_row.rect().adjusted(-2, -2, 2, 2))
+
+            def _settle_collapse():
+                try:
+                    # 仅当布局 settle 后的真实 range 与主动值不符才补（避免
+                    # 无谓的二次滚动/重绘=闪）；正常一致时 setValue 同值无操作
+                    if ib.maximum() != _im:
+                        ib.setValue(ib.maximum())
+                    if pin and bar.maximum() != _nm:
+                        bar.setValue(bar.maximum())
+                except RuntimeError:
+                    pass
+            QTimer.singleShot(0, _settle_collapse)
             btn.setText(t('展开'))
         else:
             scroll._user_collapsed = False
+            scroll._user_expanded = True
             # 展开时才加载全文（首屏只布局了前 6 行预览）
             _full = getattr(scroll, '_full_reasoning', None)
             if _full and not getattr(scroll, '_full_loaded', False):
@@ -4166,14 +4701,15 @@ class ChatWindow(QWidget):
                 if _lab is not None:
                     _lab.setText(_format_content(_full, keep_blanks=True))
                 scroll._full_loaded = True
-            # 折叠期间内容可能继续增长：先恢复约束再强制重算目标高度
-            scroll.applyHeight(max(getattr(scroll, '_fit_h', 0), 1))
+            target = self._reason_target_h(scroll, _REASON_EXPANDED_LINES)
+            scroll._fit_h = target
             scroll._capped = False
-            self._fit_reasoning_scroll(scroll)
-            target = scroll.minimumHeight()
-            scroll.applyHeight(0)
             scroll.animateToHeight(target, interval_ms=_ANIM_TICK_MS)
             btn.setText(t('收起'))
+        # 展开 range 只增不减，反应式钉底（settle 后取 max）平滑无钳回；
+        # 收起改用上面的 lockstep 主动跟值，不再叠加反应式钉底以免两套打架
+        if pin and scroll._grow_anim is not None and not collapsing:
+            self._pin_range_bottom(bar, 400)
 
     def _fit_input_height(self):
         """输入框高度 = max(内容所需, 下限)，夹在 64~420。
@@ -4203,6 +4739,169 @@ class ChatWindow(QWidget):
                    min(target, _InputResizeHandle._MAX_H))
         if ed.height() != target:
             ed.setFixedHeight(target)
+
+    def _update_edge_fades(self, * _a):
+        """按滚动位置/视口尺寸更新顶底遮罩几何与目标透明度（140ms 淡入淡出）"""
+        ft = getattr(self, '_fade_top', None)
+        fb = getattr(self, '_fade_bottom', None)
+        if ft is None or fb is None:
+            return
+        vp = self._message_scroll.viewport()
+        sb = self._message_scroll.verticalScrollBar()
+        h = 24
+        w = vp.width()
+        ft.setGeometry(0, 0, w, h)
+        fb.setGeometry(0, max(0, vp.height() - h), w, h)
+        ft.raise_()
+        fb.raise_()
+        self._animate_edge(ft, 1.0 if sb.value() > 2 else 0.0)
+        self._animate_edge(fb, 1.0 if sb.value() < sb.maximum() - 2 else 0.0)
+
+    def _animate_edge(self, fade, target: float):
+        if abs(fade._alpha - target) < 0.01:
+            fade.set_alpha(target)
+            return
+        if fade._anim is not None:
+            fade._anim.stop()
+        from PyQt6.QtCore import QVariantAnimation
+        from PyQt6 import sip
+        anim = QVariantAnimation(self)
+        anim.setDuration(140)
+        anim.setStartValue(fade._alpha)
+        anim.setEndValue(target)
+
+        def _tick(v):
+            if sip.isdeleted(fade):
+                anim.stop()
+                return
+            fade.set_alpha(float(v))
+        anim.valueChanged.connect(_tick)
+        fade._anim = anim
+        anim.start()
+
+    def _animate_row_entrance(self, row, label):
+        """C 新消息入场：顶部占位 6→0 模拟 translateY + 文字/底色 alpha 0→1，
+        150ms。不用 opacity effect（滚动内容禁），结束移除占位并还原 QSS。
+        流式/重渲染会在动画期间销毁 label/row：valueChanged 与 finished 均须
+        sip 存活守卫，row.destroyed 立即停动画（防 use-after-free 硬崩溃）。"""
+        if row is None or label is None:
+            return
+        from PyQt6.QtCore import QVariantAnimation
+        from PyQt6 import sip
+        sp = QWidget(row)
+        sp.setFixedHeight(6)
+        row.layout().insertWidget(0, sp)
+        th = get_theme()
+        is_user = label.objectName() == 'bubbleUser'
+        text1 = th['text_primary']
+        accent = th['accent_color']
+        anim = QVariantAnimation(self)
+        anim.setDuration(150)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+
+        def _apply(t):
+            if sip.isdeleted(label) or sip.isdeleted(sp) or sip.isdeleted(row):
+                anim.stop()
+                return
+            t = float(t)
+            sp.setFixedHeight(max(0, int(round(6 * (1 - t)))))
+            tc = QColor(text1)
+            tc.setAlphaF(t)
+            if is_user:
+                bc = QColor(accent)
+                bc.setAlphaF(0.14 * t)
+                label.setStyleSheet(
+                    f"color: {tc.name(QColor.NameFormat.HexArgb)};"
+                    f"background-color: {bc.name(QColor.NameFormat.HexArgb)};")
+            else:
+                label.setStyleSheet(
+                    f"color: {tc.name(QColor.NameFormat.HexArgb)};")
+
+        _restored = [False]
+
+        def _done():
+            if _restored[0]:
+                return  # 幂等：finished 与兜底定时器只生效一次
+            _restored[0] = True
+            if not sip.isdeleted(sp):
+                sp.deleteLater()
+            if not sip.isdeleted(label):
+                label.setStyleSheet('')  # 还原主题 QSS
+        anim.valueChanged.connect(_apply)
+        anim.finished.connect(_done)
+
+        def _stop_anim(*_a):
+            # 行销毁可能晚于 anim 自身回收（会话快速增删时）：先验活再 stop
+            if not sip.isdeleted(anim):
+                anim.stop()
+        row.destroyed.connect(_stop_anim)
+        _apply(0.0)
+        anim.start()
+        # 兜底：异常路径下 finished 未发射时强制还原 inline alpha，
+        # 避免历史行留着半透明色（幂等，与 finished 互斥生效）
+        QTimer.singleShot(220, _done)
+
+    def _glide_bottom_after_finish(self):
+        """定稿布局 settle 后一次性 eased 滑到底（仅调用一次，不与流式追底
+        续接），避免钉底/多次补滚逐帧设值造成的结尾抖动。
+        定稿会把正文换富文本（代码块补「复制代码」锚点等）使内容再长高一点，
+        该高度滞后一帧才进滚动 range；先 activate 取 settled max，缺口极小
+        直接贴底、否则一次性 eased 揭示末行（不逐帧钉底，无结尾抖动）"""
+        try:
+            self._message_container.layout().activate()
+            bar = self._message_scroll.verticalScrollBar()
+            if not self._main_follow:
+                return  # 用户已上滚阅读：不打扰
+            if bar.maximum() - bar.value() <= 2:
+                bar.setValue(bar.maximum())
+                return
+            self._follow_main_eased(bar.maximum())
+        except RuntimeError:
+            pass
+
+    def _arm_finish_settle(self):
+        """定稿 settle 守卫：富文本化/补锚点/思考框落定/偶发晚到的布局轮次
+        会让 range 在 worker 停后继续长高，且可能晚于 rangeChanged 补偿窗口
+        （或走全量重建路径根本没有窗口）→ 滚动差几像素不到底、底部渐变遮罩
+        不灭、末行被染成半透明。1s 窗口内周期核对缺口，>2px 一次性 eased
+        补到底（事件稀疏，不逐帧钉底，无结尾抖动）；用户上滚即让权停守卫。"""
+        self._finish_settle_deadline = time.monotonic() + 1.0
+        t = getattr(self, '_finish_settle_timer', None)
+        if t is None:
+            t = QTimer(self)
+            t.setInterval(60)
+            t.timeout.connect(self._finish_settle_tick)
+            self._finish_settle_timer = t
+        try:
+            self._finish_settle_bar = self._message_scroll.verticalScrollBar()
+        except RuntimeError:
+            self._finish_settle_bar = None
+        t.start()
+
+    def _finish_settle_tick(self):
+        t = getattr(self, '_finish_settle_timer', None)
+        if t is None:
+            return
+        if time.monotonic() >= getattr(self, '_finish_settle_deadline', 0.0):
+            t.stop()
+            return
+        if self._worker and self._worker.isRunning():
+            t.stop()  # 新一轮流式开始：追底交还 rangeChanged 同帧补偿
+            return
+        if not self._auto_follow or not self._main_follow:
+            t.stop()  # 用户上滚阅读/关跟随：不打扰
+            return
+        try:
+            bar = getattr(self, '_finish_settle_bar', None)
+            # 滚动区被换/销毁（重建、测试替身）：守卫不碰替身，直接退场
+            if bar is None or self._message_scroll.verticalScrollBar() is not bar:
+                t.stop()
+                return
+            if bar.maximum() - bar.value() > 2 and self._main_follow_driver is None:
+                self._follow_main_eased(bar.maximum())
+        except RuntimeError:
+            t.stop()
 
     def _scroll_to_bottom(self):
         # 滚动到底。不可 adjustSize：widgetResizable 下容器高度由滚动区管理，
@@ -4275,7 +4974,9 @@ class ChatWindow(QWidget):
             rs._animate_grow = False
             rs._capped = False
             # 定稿时行已在布局中、视口宽度可信：与流式测量保持同一宽度
-            # 基准，避免 width_hint=usable（更宽）少折行导致框高回缩
+            # 基准，避免 width_hint=usable（更宽）少折行导致框高回缩。
+            # 定稿不改思考框高度（保持流式末态），避免缩高引起结尾抖动；
+            # 折叠/展开语义交给用户点按钮
             self._fit_reasoning_scroll(rs)
         # 定稿完成后为本行补回退按钮（流式期不创建，避免生成中回退）
         if isinstance(row, _BubbleRow) and row._hover_btn is None:
@@ -4295,13 +4996,27 @@ class ChatWindow(QWidget):
         if self.sender() is not bar:
             return
         self._update_jump_btn()
+        # 遮罩状态必须跟 range 同步刷新：旧版只在 scroll/resize 事件里更新，
+        # 流式追底滞后期间点亮的遮罩会在缺口留存时常亮（末行半阴影，实机反馈）
+        self._update_edge_fades()
         if not self._auto_follow:
             return  # 用户关闭自动跟随：内容长高不打扰阅读
         if not self._main_follow:
             return
         if not (self._worker and self._worker.isRunning()):
-            return
-        self._follow_main_eased(maxv)
+            # 非流式的 range 长高（定稿富文本化晚 settle、开/切会话布局落定、
+            # 缓存恢复后的晚布局、贴底时窗口缩放）一律补偿：旧版只限定稿后 1s
+            # settle 窗口，窗口外的长高无人管 → 缺口永久留存「差一点点」。
+            # _main_follow 已编码用户意图（上滚离底 >60px 即 False），故贴底
+            # 意图下的长高同帧贴底是一次性校正而非逐帧钉底（事件稀疏无抖动）。
+            # eased 补底正在跑时续接新底（速度连续），不做同帧硬跳。
+            if self._main_follow_driver is not None:
+                self._follow_main_eased(maxv)
+                return
+        # 追底一律同帧贴底：eased 与同帧贴底续接时速度不连续 → 把手偶发抖动；
+        # 逐 chunk 增量小，同帧 setValue 观感即平滑（与翻译窗流式同策略）
+        self._cancel_main_follow_anim()
+        bar.setValue(maxv)
 
     def _follow_main_eased(self, maxv: int):
         """流式追底：从当前值 eased 追到新底；chunk 高频到来时不断续接，
@@ -4370,6 +5085,9 @@ class ChatWindow(QWidget):
         """浮标点击：平滑回到最新并恢复跟随（用户显式动作，不受开关限制）"""
         bar = self._message_scroll.verticalScrollBar()
         self._main_follow = True
+        self._jump_unread = False
+        self._jump_seen_max = bar.maximum()
+        self._update_jump_dot()
         if bar.maximum() > bar.value():
             self._follow_main_eased(bar.maximum())
         self._update_jump_btn()
@@ -4388,15 +5106,118 @@ class ChatWindow(QWidget):
         _streaming_follow = (self._worker is not None and self._worker.isRunning()
                              and self._auto_follow and self._main_follow)
         vp = self._message_scroll.viewport()
+        # 未读判定：贴底时记下已读到的 range；离底期间 range 再长高即未读。
+        # 基线待定（视口缩放/切会话 settle 中）只重基不点亮：range 变化
+        # 来自几何而非新内容（review P2-2）
+        _pending = getattr(self, '_jump_baseline_pending', False)
+        if _pending:
+            self._jump_seen_max = bar.maximum()
+        if not away:
+            self._jump_unread = False
+            self._jump_seen_max = bar.maximum()
+        elif bar.maximum() > self._jump_seen_max and not _pending:
+            self._jump_unread = True
         if away and not _streaming_follow:
             btn.adjustSize()
-            x = vp.x() + vp.width() - btn.width() - 12
-            y = vp.y() + vp.height() - btn.height() - 12
-            btn.move(max(x, vp.x() + 4), max(y, vp.y() + 4))
+            x = max(vp.x() + vp.width() - btn.width() - 12, vp.x() + 4)
+            y = max(vp.y() + vp.height() - btn.height() - 12, vp.y() + 4)
+            _was_visible = btn.isVisible()
+            btn.move(x, y)
             btn.raise_()
             btn.show()
+            self._update_jump_dot()
+            if not _was_visible:
+                self._play_jump_entrance(x, y)
         else:
+            self._stop_jump_entrance()
             btn.hide()
+
+    def _update_jump_dot(self):
+        """未读小圆点定位在浮标右上角内侧（不越界、不挡文字）"""
+        dot = getattr(self, '_jump_dot', None)
+        btn = getattr(self, '_jump_btn', None)
+        if dot is None or btn is None:
+            return
+        dot.move(btn.width() - dot.width() - 2, 2)
+        dot.raise_()
+        dot.setVisible(bool(self._jump_unread))
+
+    def _rebaseline_jump_seen(self):
+        """离底时把已读水位重基到当前 range：视口缩放/切会话会改 range
+        但并没有新内容，不重基就会误点亮未读点（review P2-2）。
+        已点亮的未读不清（缩放不该抹掉真未读）；贴底时不走这里，
+        _update_jump_btn 的贴底分支自己记水位。"""
+        bar = self._message_scroll.verticalScrollBar()
+        if bar.maximum() > 0 and (bar.maximum() - bar.value()) > _NEAR_BOTTOM_PX:
+            self._jump_seen_max = bar.maximum()
+
+    def _finish_jump_baseline(self):
+        """settle 结束：解除基线待定并重基水位；此后的 range 长高才算新内容"""
+        self._jump_baseline_pending = False
+        self._rebaseline_jump_seen()
+
+    _JUMP_IN_MS = 150
+    _JUMP_RISE = 8
+
+    def _play_jump_entrance(self, x: int, y: int):
+        """浮标入场：下方 8px 滑入 + 淡入（QSS alpha 插值，不用 opacity
+        effect，分数 DPI 安全）。show() 立即生效，动画只改观感不改可见性。"""
+        self._stop_jump_entrance()
+        btn = self._jump_btn
+        base = getattr(self, '_jump_btn_style', '') or btn.styleSheet()
+        try:
+            from .anim_clock import animate_float
+        except ImportError:
+            from src.ui.anim_clock import animate_float
+        from PyQt6 import sip
+        th = get_theme()
+        try:
+            from ..utils.theme import _with_alpha
+        except ImportError:
+            from src.utils.theme import _with_alpha
+        _bg = th['bg_secondary']
+        _fg = th['text_primary']
+        _bd = th['border_color']
+        _rise = self._JUMP_RISE
+        btn.move(x, y + _rise)
+
+        def _apply(v):
+            if sip.isdeleted(btn):
+                return
+            a = max(0.0, min(1.0, float(v)))
+            btn.move(x, y + int(round(_rise * (1.0 - a))))
+            btn.setStyleSheet(f"""
+                #jumpBottomBtn {{
+                    background-color: {_with_alpha(_bg, a)};
+                    color: {_with_alpha(_fg, a)};
+                    border: 1px solid {_with_alpha(_bd, a)};
+                    border-radius: {_T.pill(28)}px;
+                    padding: 4px 12px; font-size: {_T.TYPE_CAPTION}px;
+                }}
+            """)
+
+        def _done():
+            self._jump_in_drv = None
+            if not sip.isdeleted(btn):
+                btn.move(x, y)
+                btn.setStyleSheet(base)
+
+        self._jump_in_drv = animate_float(
+            self, 0.0, 1.0, self._JUMP_IN_MS, _apply, on_finished=_done)
+
+    def _stop_jump_entrance(self):
+        drv = getattr(self, '_jump_in_drv', None)
+        if drv is None:
+            return
+        try:
+            from .anim_clock import stop_driver
+        except ImportError:
+            from src.ui.anim_clock import stop_driver
+        stop_driver(drv)
+        self._jump_in_drv = None
+        btn = getattr(self, '_jump_btn', None)
+        if btn is not None:
+            btn.setStyleSheet(getattr(self, '_jump_btn_style', '') or btn.styleSheet())
 
     def _near_bottom(self) -> bool:
         return self._main_follow
@@ -4433,7 +5254,17 @@ class ChatWindow(QWidget):
             return
         if not (self._worker and self._worker.isRunning()):
             return
-        self._follow_reason_eased(rs, maxv)
+        bar = rs.verticalScrollBar()
+        # 小增量（逐行 chunk）同帧直接贴底：高频续接 eased 会每 chunk 重启
+        # 缓动，且与 _update_stream_display 的 setRange+setValue 互相覆盖——
+        # setRange 触发本槽起 eased（从旧滞后值缓动），随后 setValue 贴底，
+        # 下一帧 eased tick 又把手拉回 → 「贴底→拉回」逐帧振荡（实机滚动条
+        # 跳动）。仅大跳变（重建/定稿）才走 eased 平滑。与主消息区同套口径。
+        if maxv - bar.value() <= 120:
+            self._cancel_reason_follow_anim()
+            bar.setValue(maxv)
+        else:
+            self._follow_reason_eased(rs, maxv)
 
     def _follow_reason_eased(self, rs, maxv: int):
         """思考框流式追底（eased，与主消息区同套）。"""
@@ -4477,6 +5308,30 @@ class ChatWindow(QWidget):
             return  # 自家 eased 追底的中间值不算用户意图
         self._reason_follow = (rs.verticalScrollBar().maximum() - value) < 40
 
+    def _freeze_hist_labels(self):
+        """流式期间冻结历史行 QLabel 高度：每次 flush 改流式标签高会触发容器
+        布局重算**所有**历史行富文本 sizeHint（O(全会话)，实测长历史 30.7ms/次
+        → 冻结后 6.4ms）。历史行流式期间高度本就不变 → setFixedHeight 缓存
+        sizeHint，布局只算流式行。定稿/重建/改宽度时释放。"""
+        if getattr(self, '_hist_frozen', None):
+            return
+        sl = self._stream_label
+        frozen = [l for l in self._message_container.findChildren(QLabel)
+                  if l is not sl and l.objectName() != 'reasoningContent'
+                  and l.isVisible()]
+        for l in frozen:
+            l.setFixedHeight(l.height())
+        self._hist_frozen = frozen
+
+    def _release_hist_labels(self):
+        for l in getattr(self, '_hist_frozen', []) or []:
+            try:
+                l.setMinimumHeight(0)
+                l.setMaximumHeight(16777215)
+            except RuntimeError:
+                pass
+        self._hist_frozen = []
+
     def _update_stream_display(self, body_extra: str = ""):
         """按当前缓冲（思考 + 正文）刷新流式气泡"""
         if self._is_dragging or self._resize_edge:
@@ -4489,6 +5344,7 @@ class ChatWindow(QWidget):
         if self._stream_label is not None and (not need_reasoning or has_reason_ui):
             # 只更新流式气泡，不重建全部消息（减少重绘与滚动跳动）
             stick = self._near_bottom()
+            self._freeze_hist_labels()
             # 光标紧跟末行文本（不独占一行）：定稿去掉光标时气泡高度不变
             # lstrip 去掉正文起始空白： 模型  后的换行会进入缓冲，
             # 被渲染成开头空行；定稿内容经 _split_think_tags strip 后无此
@@ -4535,6 +5391,9 @@ class ChatWindow(QWidget):
                         rbar.setValue(_max)
                     else:  # 视口未布局完成：等 rangeChanged 同帧补偿
                         rbar.setValue(rbar.maximum())
+                    # 同帧贴底后清掉任何被 setRange 触发的 eased 追底驱动，
+                    # 防其后续 tick 用旧插值把手拉回（生成期滚动条跳动根因）
+                    self._cancel_reason_follow_anim()
             if stick:
                 QTimer.singleShot(0, self._scroll_to_bottom)
         else:
@@ -4581,7 +5440,10 @@ class ChatWindow(QWidget):
                 0.5 + 0.5 * math.sin((_time.monotonic() - t0) * 2 * math.pi / 1.2))
             lbl = getattr(self, '_stream_label', None)
             base = getattr(self, '_stream_base_html', None)
-            if lbl is not None and base is not None and lbl.isVisible():
+            # 长正文时呼吸不再整段 setText（O(n) 重排，实测 8k 字 ~7ms/次，
+            # 每 120ms 一次会叠加拖帧）；只更新 alpha，由下一次 flush 顺带呈现。
+            if (lbl is not None and base is not None and lbl.isVisible()
+                    and len(base) <= 2000):
                 lbl.setText(base + self._caret_span())
 
         timer.timeout.connect(tick)
@@ -4622,6 +5484,8 @@ class ChatWindow(QWidget):
         if self._is_dragging or self._resize_edge:
             return  # 拖动/缩放中暂停 UI 刷新：富文本重排与窗口重绘竞争主线程掉帧；
             # 缓冲照常累积，mouseReleaseEvent 松手后补刷
+        # 固定 20ms 保更新频率（曾试随长度拉长间隔降 CPU，但更新变稀→观感更卡，
+        # 已回退）。降成本改靠「前缀 html 缓存」只解析活跃尾块，见 _update_stream_display。
         if not self._flush_timer.isActive():
             self._flush_timer.start()
 
@@ -4913,14 +5777,19 @@ class ChatWindow(QWidget):
                     sid, full_text, reasoning=(bg_reason or reasoning).strip())
             else:
                 self._store.remove_trailing_empty_assistant(sid)
+            # 用户正看着别的会话：这条新消息未读 → 条目标点
+            if full_text and sid != self._current_session_id:
+                self._mark_session_unread(sid)
             self._reload_session_list()
             if sid == self._current_session_id:
                 self._render_messages()
                 self._scroll_to_bottom()
+                self._arm_finish_settle()
             return
         self._flush_timer.stop()
         self._pending_timer.stop()
         self._hide_tool_status()
+        self._release_hist_labels()   # 定稿：解除历史行高度冻结
         _bar = self._message_scroll.verticalScrollBar()
         was_at_bottom = self._main_follow or _bar.value() >= _bar.maximum() - 30
         had_reasoning = bool(self._reasoning_buffer.strip())
@@ -4951,13 +5820,18 @@ class ChatWindow(QWidget):
         self._backfill_rewind_buttons()
         if was_at_bottom:
             if swapped:
-                # 原地定稿不换行，高度仅随文本微调：同帧滚到底即可，
-                # 残余一帧的 rangeChanged 由 _on_main_range_changed 补偿
+                # 原地定稿不换行，高度仅随文本微调：同帧先滚到底避免闪顶；
+                # 但富文本化/代码锚点会让内容再长高一点、滞后一帧进 range，
+                # 开一个短暂 settle 窗口让 _on_main_range_changed 同帧贴底
+                # 揭示末行（事件驱动，必 catching settle；一次性非逐帧钉底）
                 self._scroll_to_bottom()
+                self._arm_finish_settle()
             else:
                 # 全量重建后滚动范围需重新落定，同步滚时机过早，延迟补滚
-                QTimer.singleShot(0, self._scroll_to_bottom)
-                QTimer.singleShot(120, self._scroll_to_bottom)
+                # 定稿换高（正文富文本化）后一次性 eased 滑到底：比钉底/多次
+                # 补滚的逐帧设值更不易察觉「抖一下」，也避免整窗观感跳动
+                QTimer.singleShot(0, self._glide_bottom_after_finish)
+                self._arm_finish_settle()
         if had_reasoning:
             # 保持与流式跟随一致的阅读位置：完成后的思考框不跳回第一行
             QTimer.singleShot(0, self._scroll_last_reasoning_to_bottom)
@@ -4970,12 +5844,16 @@ class ChatWindow(QWidget):
             self._bg_reason.pop(sid, None)
             self._bg_workers.pop(sid, None)
             self._store.update_last_assistant_message(sid, t('[请求失败] {0}', error))
+            # 失败也落了新消息（错误气泡）：同样标未读
+            if sid != self._current_session_id:
+                self._mark_session_unread(sid)
             self._reload_session_list()
             if sid == self._current_session_id:
                 self._render_messages()
             return
         self._flush_timer.stop()
         self._pending_timer.stop()
+        self._release_hist_labels()   # 失败收尾：解除历史行高度冻结
         self._stream_buffer = ""
         self._reasoning_buffer = ""
         # 彻底结束本轮：清掉 worker 引用与流式残留，否则下一轮发送/渲染

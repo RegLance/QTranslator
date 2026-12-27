@@ -18,7 +18,7 @@ sys.path.insert(0, _ROOT)
 sys.stdout.reconfigure(encoding="utf-8")
 
 from PyQt6.QtWidgets import QApplication, QLabel, QScrollArea
-from PyQt6.QtCore import QMimeData, QUrl, Qt, QPoint, QEvent
+from PyQt6.QtCore import QMimeData, QUrl, Qt, QPoint, QEvent, QTimeLine
 from PyQt6.QtGui import QImage, QColor, QKeyEvent
 
 app = QApplication([])
@@ -530,6 +530,168 @@ pump(150)   # 若未取消，动画回调会访问已删除滚动条抛 RuntimeE
 check("N18b 重建即取消追底动画", win._main_follow_driver is None
       and win._reason_follow_driver is None)
 
+# --- N22 流式思考内部滚动条同帧贴底不拉回（生成期滚动条不跳动） ---
+win._worker = _RunningWorker(_sidA, '', [], '', 0, 'm', {}, 1000)
+win._current_session_id = _sidA
+win._auto_follow = True; win._main_follow = True; win._reason_follow = True
+win._stream_buffer = ''
+win._reasoning_buffer = '思考首行\n'
+win._render_messages(streaming_reasoning=win._reasoning_buffer, reasoning_plain=True)
+pump(80)
+_rs = win._stream_reason_scroll
+check("N22a 流式思考框已建", _rs is not None)
+_ib = _rs.verticalScrollBar()
+_pull = 0; _active = 0
+for _i in range(30):
+    win._reasoning_buffer += f'第{_i}行思考内容较长的一行文字触发布局与滚动\n'
+    win._update_stream_display()
+    _vset = _ib.value()
+    pump(16)
+    if _ib.value() < _vset - 1:
+        _pull += 1
+    if win._reason_follow_driver is not None:
+        _active += 1
+check("N22b 贴底后无 eased 拉回", _pull == 0, f"pullbacks={_pull}")
+check("N22c 小增量不起 eased 驱动", _active == 0, f"active={_active}")
+check("N22d 末帧贴底", _ib.value() == _ib.maximum(),
+      f"{_ib.value()}/{_ib.maximum()}")
+win._worker = None
+win._stream_buffer = ''; win._reasoning_buffer = ''
+win._render_messages()
+pump(60)
+
+# --- N23 定稿后停在最后一行（富文本化/代码锚点滞后一帧长高也贴底） ---
+win._worker = _RunningWorker(_sidA, '', [], '', 0, 'm', {}, 1000)
+win._current_session_id = _sidA
+win._auto_follow = True; win._main_follow = True
+_store.append_message(_sidA, 'assistant', '')
+_body = '\n'.join(f'回答第{i}行内容较长用来撑开滚动范围' for i in range(25))
+_body += "\n\n```python\nprint(1)\n```\n"   # 定稿补「复制代码」锚点 → 再长高
+win._stream_buffer = _body
+win._reasoning_buffer = ''
+win._render_messages(streaming_extra=_body, reasoning_plain=True)
+pump(120)
+_mbar = win._message_scroll.verticalScrollBar()
+_mbar.setValue(_mbar.maximum()); pump(60)
+win._on_finished(_body, '')
+win._worker = None
+pump(250)   # 等富文本化滞后一帧的 range 落定 + settle 窗口同帧贴底
+check("N23a 定稿后贴底无缺口", _mbar.value() == _mbar.maximum(),
+      f"{_mbar.value()}/{_mbar.maximum()}")
+check("N23b 定稿开 settle 窗口", getattr(win, '_finish_settle_deadline', 0) > 0)
+win._stream_buffer = ''; win._reasoning_buffer = ''
+win._render_messages()
+pump(60)
+
+# --- N24 收起思考框主滚动恒贴底（value==max，无 lockstep 缺口振荡） ---
+from PyQt6.QtWidgets import QVBoxLayout as _QVL, QWidget as _QW, QPushButton as _QPB
+_orig_ms24 = win._message_scroll
+_main24 = QScrollArea(); _main24.setWidgetResizable(True); _main24.resize(860, 560)
+_main24.show()
+_c24 = _QW(); _l24 = _QVL(_c24); _l24.setContentsMargins(0, 0, 0, 0)
+_long24 = '\n'.join(f'思考行{i}：足够长的思考内容用来撑开滚动范围' for i in range(40))
+_blk24 = win._make_reasoning_block(_long24, False, 600)
+_b24 = _QW(); _b24.setFixedHeight(900)
+_l24.addWidget(_blk24); _l24.addWidget(_b24)
+_main24.setWidget(_c24)
+win._message_scroll = _main24
+pump(160)
+_sc24 = _blk24.findChild(QScrollArea, "reasoningScroll")
+_bt24 = _blk24.findChild(_QPB, "reasoningToggle")
+_bar24 = _main24.verticalScrollBar()
+win._toggle_reasoning_collapse(_sc24, _bt24)   # 展开
+pump(360)
+_bar24.setValue(_bar24.maximum()); pump(80)
+_gaps24 = []
+_vals24 = []
+win._toggle_reasoning_collapse(_sc24, _bt24)   # 收起（瞬时落位，无高度动画）
+check("N24d 收起瞬时落位(无高度动画)",
+      _sc24.minimumHeight() == _sc24._fit_h
+      and (_sc24._grow_anim is None
+           or _sc24._grow_anim.state() != QTimeLine.State.Running),
+      f"h={_sc24.minimumHeight()} fit={_sc24._fit_h}")
+for _ in range(40):
+    pump(10)
+    _gaps24.append(_bar24.maximum() - _bar24.value())
+    _vals24.append(_bar24.value())
+check("N24a 收起全程贴底缺口≤2", _gaps24 and max(_gaps24) <= 2,
+      f"maxgap={max(_gaps24) if _gaps24 else -1}")
+check("N24b 收起末态贴底", _bar24.value() == _bar24.maximum())
+# 单调不回升：收起过程 value 只降不升（回升=振荡抖）；允许布局 settle 合帧持平
+check("N24c 收起 value 单调不回升",
+      _vals24 and all(_vals24[k] <= _vals24[k - 1] for k in range(1, len(_vals24))),
+      f"frames={len(_vals24)}")
+# N24e 阅读中（不贴底）收起不得跳底：框在视口上方时按 Δ 上移保持阅读锚点
+win._toggle_reasoning_collapse(_sc24, _bt24)   # 再展开
+pump(360)
+_bar24.setValue(_bar24.maximum() // 2); pump(60)
+_v0 = _bar24.value(); _oh = _sc24.minimumHeight()
+win._toggle_reasoning_collapse(_sc24, _bt24)   # 阅读中收起
+pump(120)
+_d24 = _oh - _sc24.minimumHeight()
+check("N24e 阅读中收起不跳底", _bar24.value() < _bar24.maximum()
+      and abs(_bar24.value() - max(0, _v0 - _d24)) <= 2,
+      f"val={_bar24.value()} max={_bar24.maximum()} expect~{max(0, _v0 - _d24)}")
+win._message_scroll = _orig_ms24   # 还原真实消息滚动区
+_main24.deleteLater(); pump(40)
+
+# --- N25 思考先行首现不抖：入场后行高恒定（占位补偿），主值无回落振荡 ---
+win._on_new_session(); pump(60)
+_sid25 = win._current_session_id
+for _i25 in range(6):
+    _store.append_message(_sid25, 'user', f'问{_i25}：' + '内容' * 40)
+    _store.append_message(_sid25, 'assistant', f'答{_i25}：' + '回答' * 50)
+_store.append_message(_sid25, 'user', '最新问题')
+_store.append_message(_sid25, 'assistant', '')
+win._worker = _RunningWorker(_sid25, '', [], '', 0, 'm', {}, 1000)
+win._set_send_enabled(False)
+win._auto_follow = True; win._main_follow = True; win._reason_follow = True
+win._stream_buffer = ''; win._reasoning_buffer = ''
+win._render_messages(force_scroll=True)   # 发送态：不建助手行
+pump(160)
+_mb25 = win._message_scroll.verticalScrollBar()
+_mb25.setValue(_mb25.maximum()); pump(60)
+win._reasoning_buffer = '思考第一行\n'
+win._update_stream_display()              # 首思考 → 建行（应免 grow_in 入场）
+pump(60)
+_val25_after = _mb25.value()
+_rowh25 = []
+_val25 = []
+for _i25 in range(1, 9):
+    win._reasoning_buffer += f'思考第{_i25}行：一段较长思考内容用来撑开思考框\n'
+    win._update_stream_display()
+    pump(16)
+    _r25 = win._stream_row
+    _rowh25.append(_r25.height() if _r25 else -1)
+    _val25.append(_mb25.value())
+check("N25a 首现后主值无回落", all(v >= _val25_after - 2 for v in _val25),
+      f"after={_val25_after} vals={_val25}")
+check("N25b 增长期行高单调无回落", _rowh25 and all(
+    _rowh25[k] >= _rowh25[k - 1] - 2 for k in range(1, len(_rowh25))),
+      f"rowh={_rowh25}")
+win._worker = None; win._set_send_enabled(True)
+win._stream_buffer = ''; win._reasoning_buffer = ''
+win._render_messages(); pump(60)
+
+# --- N26 用户短消息气泡单行不逐字换行（宽度贴内容，度量与渲染字体一致） ---
+win._on_new_session(); pump(60)
+_sid26 = win._current_session_id
+for _t26 in ('java 的', 'c 的', '你好'):
+    _store.append_message(_sid26, 'user', _t26)
+    _store.append_message(_sid26, 'assistant', '答')
+win._render_messages(force_scroll=True); pump(160)
+_ul26 = win._message_container.findChildren(QLabel, 'bubbleUser')
+check("N26a 三条用户气泡都在", len(_ul26) == 3, len(_ul26))
+check("N26b 短消息均单行(高≤40)", _ul26 and all(l.height() <= 40 for l in _ul26),
+      [l.height() for l in _ul26])
+check("N26c 宽度足够容纳单行", _ul26 and all(l.width() >= 60 for l in _ul26),
+      [l.width() for l in _ul26])
+win._render_messages(); pump(60)
+
+# --- N27 蓝色 AI 头像已移除（用户要求）---
+check("N27 助手抬头无蓝色AI头像",
+      not win._message_container.findChildren(QLabel, 'bubbleAvatar'))
+
 # --- N19 主滚动条加宽 + 复制代码有可见反馈 ---
 from urllib.parse import quote as _quote
 from src.ui.toast import SimpleToastWidget as _STW
@@ -914,6 +1076,385 @@ check("P4 上限钳 420", _ed.height() == 420, f'h={_ed.height()}')
 win._input_floor_h = 96
 _ed.clear()
 pump(120)
+
+# --- Q 代码块抬头条（E）：语言名左 / 复制右 / 流式不留死链且不跳高 ---
+_h_final = cw._format_content('```python\nprint(1)\n```')
+_h_stream = cw._format_content('```python\nprint(1)\n```', code_copy=False)
+check("Q1a 抬头含语言名与复制锚点",
+      'python' in _h_final and 'copycode:' in _h_final
+      and cw.t('复制代码') in _h_final)
+check("Q1b 抬头两格（左三点+语言 / 右复制）",
+      'text-align:right' in _h_final and _h_final.count('&#9679;') == 3
+      and '#FF5F57' in _h_final and '#FEBC2E' in _h_final and '#28C840' in _h_final)
+check("Q1c 流式期无死链接但保留语言名",
+      'copycode:' not in _h_stream and 'python' in _h_stream)
+_lf, _ls = QLabel(_h_final), QLabel(_h_stream)
+_lf.setFixedWidth(560); _ls.setFixedWidth(560)
+check("Q1d 流式↔定稿抬头等高（不跳一下）",
+      _lf.sizeHint().height() == _ls.sizeHint().height(),
+      f'{_lf.sizeHint().height()} vs {_ls.sizeHint().height()}')
+check("Q1e 代码体装单格表格取内边距（富文本不认 pre padding）",
+      'cellpadding="8"' in _h_final and '<pre style="white-space: pre-wrap; margin:0; '
+      'font-family: Consolas, monospace;">' in _h_final)
+_long_code = '```python\n' + ('python todo.py add buy milk write report -p 1 ' * 8) + '\n```'
+_lw = QLabel(cw._format_content(_long_code))
+_lw.setTextFormat(Qt.TextFormat.RichText)
+_lw.setWordWrap(True)
+_lw.setFixedWidth(560)
+_lw.adjustSize()
+check("Q1h 长代码行仍折行不溢出（表格不撑破气泡）",
+      _lw.height() > 80 and _lw.minimumSizeHint().width() <= 560,
+      f'h={_lw.height()} minW={_lw.minimumSizeHint().width()}')
+check("Q1f 无语言标记时用「代码」兜底", cw.t('代码') in cw._format_content('```\nx\n```'))
+_hh = QLabel(cw._code_header_html('bash', 'copycode:x'))
+_hh.setTextFormat(Qt.TextFormat.RichText)
+_hh.setFixedWidth(560)
+_hh.adjustSize()
+check("Q1i 抬头条紧凑居中（≤20px，单元格与三点同走 caption 字号）",
+      _hh.height() <= 20 and f'font-size:{cw._T.TYPE_CAPTION}px;">'
+      '<span style="color:#FF5F57;' in cw._code_header_html('bash', '')
+      and f'<td style="font-size:{cw._T.TYPE_CAPTION}px;">'
+      in cw._code_header_html('bash', ''),
+      f'h={_hh.height()}')
+from src.utils.i18n_en import EN as _EN_Q
+check("Q1g 新文案英文键齐全", bool(_EN_Q.get('代码')))
+
+# --- R Markdown 排版精修（F）：段距/标题分级/表头底，思考框逐行不变 ---
+_md_q = '# Title\n\npara one\n\npara two\n\n- a\n- b\n\n> q\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n'
+_rich_q = cw._blocks_to_html(_md_q)
+_blank_q = cw._blocks_to_html(_md_q, keep_blanks=True)
+check("Q2a 段落有段后距", 'margin:0 0 8px 0' in _rich_q)
+check("Q2b 标题字号取自七档刻度",
+      f'font-size:{cw._T.TYPE_DISPLAY}px' in _rich_q and 'font-weight:600' in _rich_q)
+check("Q2c 列表项有项距", '<li style="margin:0 0 4px 0;">' in _rich_q)
+check("Q2d 表头淡底加粗", '<th bgcolor="' in _rich_q)
+check("Q2e 思考框逐行忠实（不段落化）",
+      '<p style' not in _blank_q and '<br>' in _blank_q)
+
+# --- S 输入框聚焦光晕（D） ---
+_g = win._input_glow
+check("Q3a 光晕鼠标穿透不挡输入",
+      _g.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+# 前面 P 段可能已把焦点留在输入框：先显式失焦，让本锁与执行顺序无关
+win._session_list.setFocus()
+pump(260)
+check("Q3b 未聚焦时无光晕", not _g.isVisible() and _g._alpha < 0.05,
+      f'alpha={_g._alpha}')
+_ed.setFocus()
+pump(260)
+check("Q3c 聚焦淡入到满", _g.isVisible() and _g._alpha > 0.95,
+      f'alpha={_g._alpha}')
+check("Q3d 光晕与输入框同几何", _g.geometry() == _ed.geometry())
+_kids = win._input_box.children()
+check("Q3e 发送/图片按钮压在光晕之上",
+      _kids.index(win._send_btn) > _kids.index(_g)
+      and _kids.index(win._attach_btn) > _kids.index(_g))
+win._session_list.setFocus()
+pump(260)
+check("Q3f 失焦淡出收起", not _g.isVisible() and _g._alpha < 0.05,
+      f'alpha={_g._alpha}')
+
+# --- T 回底浮标：滑入淡入 + 未读小圆点 + 平滑滚底 ---
+_sidT = win._store.create_session()['id']
+for _i in range(24):
+    win._store.append_message(_sidT, 'user' if _i % 2 == 0 else 'assistant',
+                              f'第{_i}条消息内容较长用来撑开滚动范围' + 'x' * 30)
+win._select_session(_sidT)
+pump(200)
+_barT = win._message_scroll.verticalScrollBar()
+check("Q4-pre 长会话可滚动", _barT.maximum() > 100)
+win._auto_follow = False
+win._worker = None
+_barT.setValue(0)
+win._main_follow = False
+win._update_jump_btn()
+check("Q4a 上滚显浮标并启动入场动画",
+      win._jump_btn.isVisible() and win._jump_in_drv is not None)
+pump(300)
+check("Q4b 入场结束驱动归位", win._jump_in_drv is None)
+_maxT0 = _barT.maximum()
+win._store.append_message(_sidT, 'assistant', '新回复' + 'y' * 80)
+win._render_messages()
+pump(120)
+_barT.setValue(0)
+win._update_jump_btn()
+check("Q4c 离底期间来新消息点亮未读圆点",
+      win._jump_unread and win._jump_dot.isVisible()
+      and _barT.maximum() > _maxT0)
+win._jump_to_bottom()
+pump(600)
+check("Q4d 点击平滑回底", _barT.value() >= _barT.maximum() - 2,
+      f'val={_barT.value()} max={_barT.maximum()}')
+check("Q4e 回底后未读清零、浮标收起",
+      not win._jump_unread and not win._jump_dot.isVisible()
+      and not win._jump_btn.isVisible())
+win._auto_follow = True
+win._store.delete_session(_sidT)
+win._reload_session_list()
+
+# ================= N28 会话未读点（后台会话落新消息） =================
+from PyQt6.QtGui import QPainter
+from PyQt6.QtWidgets import QStyleOptionViewItem, QStyle
+from src.utils.theme import get_theme as _gt
+
+_sidU1 = win._store.create_session()['id']
+_sidU2 = win._store.create_session()['id']
+win._select_session(_sidU1)
+win._reload_session_list()
+pump(60)
+
+
+def _item_of(sid):
+    for i in range(win._session_list.count()):
+        it = win._session_list.item(i)
+        if it.data(Qt.ItemDataRole.UserRole) == sid:
+            return it
+    return None
+
+
+# 后台 worker 替身：_bg_sid_if_not_live 只看 isinstance + _session_id + 身份
+_bgw = cw.ChatWorker.__new__(cw.ChatWorker)
+_bgw._session_id = _sidU2
+win._worker = None
+win.sender = lambda: _bgw
+win._on_finished('后台回复' + 'z' * 40)
+pump(60)
+check("N28a 后台会话完成标未读、当前会话不标",
+      _sidU2 in win._unread_sessions
+      and _item_of(_sidU2).data(Qt.ItemDataRole.UserRole + 3) is True
+      and _item_of(_sidU1).data(Qt.ItemDataRole.UserRole + 3) is False)
+
+
+def _dot_pixels(sid):
+    """委托单独渲染该行，数左留白(0..12px)内 accent 像素（未读点）"""
+    it = _item_of(sid)
+    rect = win._session_list.visualItemRect(it)
+    opt = QStyleOptionViewItem()
+    opt.rect = rect
+    opt.widget = win._session_list
+    opt.palette = win._session_list.palette()
+    opt.font = win._session_list.font()
+    opt.state = QStyle.StateFlag.State_Enabled
+    img = QImage(rect.size(), QImage.Format.Format_ARGB32)
+    img.fill(QColor(_gt()['bg_color']))
+    d = win._session_list.itemDelegate()
+    old_sel = getattr(d, '_sel_row', -1)
+    d._sel_row = -1  # 排除选中 accent 竖条干扰
+    p = QPainter(img)
+    d.paint(p, opt, win._session_list.model().index(win._session_list.row(it), 0))
+    p.end()
+    d._sel_row = old_sel
+    acc = QColor(_gt()['accent_color']).getRgb()[:3]
+    n = 0
+    for y in range(img.height()):
+        for x in range(0, 12):
+            c = QColor(img.pixel(x, y)).getRgb()[:3]
+            if max(abs(c[i] - acc[i]) for i in range(3)) <= 12:
+                n += 1
+    return n
+
+
+check("N28b 委托左留白画未读点、已读行无点",
+      _dot_pixels(_sidU2) >= 12 and _dot_pixels(_sidU1) == 0,
+      f'u2={_dot_pixels(_sidU2)} u1={_dot_pixels(_sidU1)}')
+win._select_session(_sidU2)
+pump(60)
+check("N28c 切到该会话即清未读",
+      _sidU2 not in win._unread_sessions
+      and _item_of(_sidU2).data(Qt.ItemDataRole.UserRole + 3) is False)
+win._select_session(_sidU1)
+pump(30)
+win._on_failed('boom')
+pump(30)
+check("N28d 后台失败落错误消息也标未读", _sidU2 in win._unread_sessions)
+win.sender = lambda: None
+win._on_finished('当前会话回复')
+pump(30)
+check("N28e 当前会话完成不标未读", _sidU1 not in win._unread_sessions)
+win._mark_session_unread(_sidU1)
+win.show_window()
+pump(60)
+check("N28f 进窗口清当前会话未读、保留其它会话",
+      _sidU1 not in win._unread_sessions and _sidU2 in win._unread_sessions)
+del win.sender
+win._store.delete_session(_sidU1)
+win._store.delete_session(_sidU2)
+win._unread_sessions.clear()
+win._reload_session_list()
+pump(30)
+
+# ================= N29 定稿 settle 守卫（差一点不到底/末行半透明） =================
+_sidS = win._store.create_session()['id']
+win._select_session(_sidS)
+win._store.append_message(_sidS, 'user', 'q')
+win._store.append_message(_sidS, 'assistant', 'a' * 200)
+win._render_messages(force_scroll=True)
+pump(120)
+win._worker = None
+win._auto_follow = True
+win._main_follow = True
+win._on_finished('a' * 200)
+pump(250)
+_barS = win._message_scroll.verticalScrollBar()
+check("N29a 定稿后贴底", _barS.maximum() - _barS.value() <= 2,
+      f'gap={_barS.maximum() - _barS.value()}')
+# 模拟「晚到布局/重建后差一截」：无 range 变化、值停在 max-40（<NEAR 60 仍算贴底意图）
+win._arm_finish_settle()
+_barS.setValue(_barS.maximum() - 40)
+pump(450)
+check("N29b settle 守卫把缺口补到底", _barS.maximum() - _barS.value() <= 2,
+      f'gap={_barS.maximum() - _barS.value()}')
+check("N29c 贴底后底部渐变遮罩灭（末行不再半透明）",
+      win._fade_bottom._alpha <= 0.05, f'a={win._fade_bottom._alpha:.2f}')
+# 用户上滚阅读：守卫让权，不把人拉回底
+win._arm_finish_settle()
+_barS.setValue(0)
+pump(300)
+check("N29d 用户上滚时守卫不拉回", _barS.value() <= 5, f'val={_barS.value()}')
+win._store.delete_session(_sidS)
+win._reload_session_list()
+pump(30)
+
+# ================= N30 C 入场仅同会话新增触发（review P2-1） =================
+_sidA = win._store.create_session()['id']
+for _i in range(2):
+    win._store.append_message(_sidA, 'user', f'a{_i}')
+_sidB = win._store.create_session()['id']
+for _i in range(8):
+    win._store.append_message(_sidB, 'user', f'b{_i} ' + 'x' * 60)
+win._select_session(_sidA)
+pump(120)
+win._select_session(_sidB)
+app.processEvents()
+_lblB = win.findChildren(QLabel, 'bubbleUser')[-1]
+check("N30a 切到更长会话历史末行不误入场", _lblB.styleSheet() == '',
+      f'inline={_lblB.styleSheet()[:40]}')
+pump(250)
+win._store.append_message(_sidB, 'user', 'brand new ' + 'y' * 60)
+win._render_messages()
+pump(30)
+_lblB2 = win.findChildren(QLabel, 'bubbleUser')[-1]
+check("N30b 同会话新增仍有入场", _lblB2.styleSheet() != '')
+pump(250)
+check("N30c 入场结束还原 QSS", _lblB2.styleSheet() == '')
+win._store.delete_session(_sidA)
+win._store.delete_session(_sidB)
+win._reload_session_list()
+pump(30)
+
+# ================= N31 未读点不被纯缩放误点亮（review P2-2） =================
+_sidR = win._store.create_session()['id']
+for _i in range(24):
+    win._store.append_message(_sidR, 'user' if _i % 2 == 0 else 'assistant',
+                              f'r{_i} ' + 'x' * 80)
+win._select_session(_sidR)
+pump(150)
+_barR = win._message_scroll.verticalScrollBar()
+_barR.setValue(0)
+win._main_follow = False
+win._update_jump_btn()
+pump(200)
+check("N31a 前置离底且点灭", not win._jump_dot.isVisible())
+_h0 = win.height()
+win.resize(win.width(), _h0 - 160)
+pump(250)
+check("N31b 纯缩窗不误点亮未读点", not win._jump_dot.isVisible(),
+      f'max={_barR.maximum()}')
+win._store.append_message(_sidR, 'assistant', 'new reply ' + 'z' * 80)
+win._render_messages()
+pump(150)
+check("N31c 真新消息仍点亮", win._jump_dot.isVisible())
+win.resize(win.width(), _h0)
+pump(200)
+check("N31d 缩放不抹掉真未读", win._jump_dot.isVisible())
+win._jump_to_bottom()
+pump(400)
+check("N31e 回底清零", not win._jump_dot.isVisible())
+win._store.delete_session(_sidR)
+win._reload_session_list()
+pump(30)
+
+# ================= Q1j/k 语言名只认 fence info string（review P2-4） ==========
+_bare = cw._format_content('```\nx=1\nprint(2)\n```')
+check("Q1j 裸 fence 首行是代码本体不是语言名",
+      'x=1' in _bare and cw.t('代码') in _bare)
+check("Q1k info string 语言名仍取到",
+      '>python<' in cw._format_content('```python\nprint(1)\n```'))
+
+# ================= N32 非流式 range 长高必补偿 + 遮罩跟 range 同步 ==========
+# （实机反馈：末行半阴影/差一点点不到底。旧版补偿只限定稿后 1s settle 窗口，
+#   窗口外长高（贴底缩窗/开切会话晚 settle/缓存恢复晚布局）缺口永久留存；
+#   且遮罩不在 rangeChanged 刷新，流式期间点亮后常亮）
+_sidG = win._store.create_session()['id']
+for _i in range(12):
+    win._store.append_message(_sidG, 'user' if _i % 2 == 0 else 'assistant',
+                              f'g{_i} ' + 'x' * 90)
+win._select_session(_sidG)
+pump(200)
+win._jump_to_bottom()
+pump(400)
+_barG = win._message_scroll.verticalScrollBar()
+_hG = win.height()
+win.resize(win.width(), _hG - 140)
+pump(300)
+check("N32a 贴底纯缩窗缺口归零", _barG.maximum() - _barG.value() <= 2,
+      f'gap={_barG.maximum() - _barG.value()}')
+win.resize(win.width(), _hG)
+pump(300)
+_barG.setValue(_barG.maximum() - 200)
+pump(150)
+_vG = _barG.value()
+win.resize(win.width(), _hG - 140)
+pump(300)
+check("N32b 阅读 mid 缩窗不抢位置", abs(_barG.value() - _vG) <= 2
+      and not win._main_follow, f'val={_barG.value()} v0={_vG}')
+win._store.append_message(_sidG, 'assistant', 'late ' + 'y' * 90)
+win._render_messages()
+pump(400)
+check("N32c 阅读 mid 长高遮罩如实点亮", win._fade_bottom._alpha >= 0.9
+      and _barG.maximum() - _barG.value() > 100,
+      f'alpha={win._fade_bottom._alpha:.2f}')
+win.resize(win.width(), _hG)
+pump(200)
+win._jump_to_bottom()
+pump(400)
+win._store.append_message(_sidG, 'assistant', 'tail ' + 'z' * 90)
+win._render_messages()
+pump(300)
+check("N32d 贴底非流式长高仍贴底", _barG.maximum() - _barG.value() <= 2,
+      f'gap={_barG.maximum() - _barG.value()}')
+check("N32e 贴底后底部遮罩灭", win._fade_bottom._alpha <= 0.05)
+win._store.delete_session(_sidG)
+win._reload_session_list()
+pump(150)
+_cw_src = Path(_ROOT, "src", "ui", "chat_window.py").read_text(encoding="utf-8")
+_i0 = _cw_src.index("def _on_main_range_changed")
+_src_rng = _cw_src[_i0:_cw_src.index("def _follow_main_eased", _i0)]
+check("Q9i rangeChanged 刷遮罩且不再限 settle 窗口",
+      '_update_edge_fades' in _src_rng and '_finish_settle_deadline' not in _src_rng)
+
+# ================= N33 贴底滚轮自愈遮罩残留（实机：上滚再下滚才消失） ==========
+from PyQt6.QtGui import QWheelEvent
+win._jump_to_bottom()
+pump(400)
+_barN = win._message_scroll.verticalScrollBar()
+check("N33-pre 贴底", _barN.maximum() - _barN.value() <= 2)
+win._fade_bottom.set_alpha(0.5)   # 人为制造「逻辑该灭但像素/状态残留」
+pump(60)
+_ev = QWheelEvent(QPointF(100, 100), QPointF(100, 100), QPoint(0, 0),
+                  QPoint(0, -120), Qt.MouseButton.NoButton,
+                  Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+QApplication.sendEvent(win._message_scroll.viewport(), _ev)
+pump(300)
+check("N33a 贴底单向下滚轮遮罩自愈", win._fade_bottom._alpha <= 0.05,
+      f'alpha={win._fade_bottom._alpha:.2f}')
+_src_fade = _cw_src[_cw_src.index("class _EdgeFade"):_cw_src.index("class _BubbleRow")]
+check("Q9j 遮罩显隐显式重绘父区防残影",
+      'parentWidget' in _src_fade and 'update(self.geometry())' in _src_fade)
+_i0e = _cw_src.index("def _animate_row_entrance")
+_src_ent = _cw_src[_i0e:_cw_src.index("def _glide_bottom_after_finish", _i0e)]
+check("Q9k 入场 inline 还原有幂等兜底", 'singleShot(220, _done)' in _src_ent
+      and '_restored' in _src_ent)
 
 # ================= 汇总 =================
 win.close()

@@ -329,21 +329,23 @@ scroll = block.findChild(QScrollArea, "reasoningScroll")
 btn = block.findChild(QPushButton, "reasoningToggle")
 check("I2 reasoning block built", scroll is not None and btn is not None)
 h_before = scroll.minimumHeight()
-cw._toggle_reasoning_collapse(scroll, btn)
-wait_for(lambda: scroll.minimumHeight() == 0, 3000)
-check("I3 collapse to 0", scroll.minimumHeight() == 0, str(scroll.minimumHeight()))
-check("I4 collapse label", btn.text() in ("展开", "Expand"), btn.text())
-check("I5 fit skipped while collapsed",
-      getattr(scroll, '_user_collapsed', False) is True)
-cw._fit_reasoning_scroll(scroll)   # 折叠期间自适应必须被跳过
-check("I5b fit does not reopen", scroll.minimumHeight() == 0)
-cw._toggle_reasoning_collapse(scroll, btn)
-# 等动画真正跑完（首帧就 >0，不能只看 >0）
+check("I3 默认折叠保留几行", h_before > 0
+      and btn.text() in ("展开", "Expand"), f"{h_before} {btn.text()}")
+cw._toggle_reasoning_collapse(scroll, btn)   # → 展开（封顶行数）
 wait_for(lambda: scroll._grow_anim is None
          or scroll._grow_anim.state() != QTimeLine.State.Running, 3000)
-check("I6 expand restores height", scroll.minimumHeight() >= h_before - 2,
+check("I4 expand label", btn.text() in ("收起", "Collapse"), btn.text())
+check("I5 expand >= collapsed", scroll.minimumHeight() >= h_before - 2,
       f"{scroll.minimumHeight()} (was {h_before})")
-check("I7 expand label", btn.text() in ("收起", "Collapse"), btn.text())
+cw._toggle_reasoning_collapse(scroll, btn)   # → 折叠（保留几行，不清空）
+wait_for(lambda: scroll.minimumHeight() == h_before
+         or scroll._grow_anim is None
+         or scroll._grow_anim.state() != QTimeLine.State.Running, 3000)
+check("I5b collapse keeps few lines", scroll.minimumHeight() == h_before,
+      str(scroll.minimumHeight()))
+cw._fit_reasoning_scroll(scroll)   # 折叠期间自适应必须被跳过
+check("I6 fit does not reopen", scroll.minimumHeight() == h_before)
+check("I7 collapse label", btn.text() in ("展开", "Expand"), btn.text())
 cw._show_tool_status("正在调用工具：search")
 wait_for(lambda: getattr(cw, '_tool_chip', None) is not None
          and cw._tool_chip._alpha > 0.9, 3000)

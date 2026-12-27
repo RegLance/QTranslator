@@ -13,6 +13,7 @@ EN = {
     '(查询失败: {0})': '(Lookup failed: {0})',
     'AI 对话': 'AI Chat',
     'AI 对话:': 'AI Chat:',
+    'AI 助手': 'AI Assistant',
     'AI 请求执行技能目录中的脚本：\n\n{0}': 'AI requests to run a script from the skills folder:\n\n{0}',
     'API 连接正常。未能自动探测到该模型的上下文长度，\n将沿用当前上下文长度设置。': "API OK. Could not auto-detect this model's context length;\nkeeping the current setting.",
     'API 连接正常，模型上下文长度已更新为 {0} tokens。\n点击保存后生效。': 'API OK. Context length updated to {0} tokens.\nClick Save to apply.',
@@ -388,6 +389,7 @@ EN = {
     # P0 对话体验：停止生成 / 代码块复制 / 回到底部与自动跟随 / 时间分隔
     '停止生成': 'Stop generating',
     '复制代码': 'Copy code',
+    '代码': 'Code',
     '代码已复制': 'Code copied',
     '回到底部': 'Jump to bottom',
     '回到最新消息': 'Back to the latest message',
